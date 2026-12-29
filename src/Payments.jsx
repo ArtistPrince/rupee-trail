@@ -56,7 +56,7 @@ export function EntrySheet({ id, onClose }) {
 }
 function EntryForm({ e, onClose }) {
   const { base, say } = useApp(), [run, busy] = useAction();
-  const [label, setLabel] = useState(e.label || ''), [cat, setCat] = useState(e.category_id), [note, setNote] = useState(e.note || ''), [keep, setKeep] = useState(true), [due, setDue] = useState(false);
+  const [label, setLabel] = useState(e.label || ''), [cat, setCat] = useState(e.category_id), [note, setNote] = useState(e.note || ''), [keep, setKeep] = useState(false), [due, setDue] = useState(false);
   const a = base.accounts.find((x) => x.id === e.account_id), known = e.payee || e.vpa;
   const save = async () => { const b = { note }; if (label.trim() !== (e.label || '')) b.label = label; if (cat !== e.category_id) b.category_id = cat; b.remember = Boolean(keep && known && (b.label || b.category_id)); const r = await run(() => api('PATCH', `/entries/${e.id}`, b)); if (r) { say(r.also ? `Saved, and ${r.also} more from the same payee.` : 'Saved.'); onClose(); } };
   return <>
