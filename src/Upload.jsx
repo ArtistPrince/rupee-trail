@@ -26,7 +26,7 @@ export function Upload() {
     <Top title="Add payments" back="/" />
     <div className="two"><div>
       <label className={`dropzone ${over ? 'over' : ''}`} onDragOver={(e) => { e.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)} onDrop={(e) => { e.preventDefault(); setOver(false); take(e.dataTransfer.files); }}>
-        <Icon name="upload" /><h2>Choose statements</h2><span className="soft small">PDF, Excel, or CSV from your bank, Google Pay, PhonePe, or Paytm. Old months are fine, and so are several files at once.</span>
+        <Icon name="upload" /><h2>Choose statements</h2><span className="soft small">PDF, Excel, or CSV from your bank, Google Pay, PhonePe, or Paytm. Old months are fine, and so are several files at once. If a file has a password, you’ll be asked for it after you choose it.</span>
         <input ref={input} type="file" className="sr" multiple accept=".pdf,.xls,.xlsx,.csv,.txt,application/pdf,text/csv,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" onChange={(e) => { take(e.target.files); e.target.value = ''; }} /><span className="btn go" aria-hidden="true">Choose files</span>
       </label>
       {jobs.map((j) => <Job key={j.id} j={j} put={(v) => put(j.id, v)} read={(p) => read(j, p)} drop={() => setJobs((l) => l.filter((x) => x.id !== j.id))} />)}
