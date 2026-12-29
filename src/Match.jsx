@@ -1,0 +1,89 @@
+import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { rupees } from '../shared/money.js';
+import { dayName, addMonths } from '../shared/dates.js';
+import { useApp, useLoad, useAction, api, Seg, Loading, BankFilter, Top, offQuery, Icon } from './lib.jsx';
+import { MonthPick } from './Home.jsx';
+
+/**
+ * Drag money in onto an expense and the two cancel. Works with a finger, a mouse, or two taps.
+ * The tray scrolls sideways, so any downward pull is a drag (touch-action: pan-x hands those moves to us).
+ */
+function useDrag(onDrop) {
+  const [drag, setDrag] = useState(null), ref = useRef(null), over = useRef(null), ghost = useRef(null), drop = useRef(onDrop);
+  useEffect(() => { drop.current = onDrop; });
+  const mark = (el) => { if (over.current === el) return; over.current?.classList.remove('over'); el?.classList.add('over'); over.current = el; };
+  const start = (e, item) => {
+    if (e.button) return;
+    const el = e.currentTarget, r = el.getBoundingClientRect();
+    ref.current = { item, el, id: e.pointerId, x: e.clientX, y: e.clientY, dx: e.clientX - r.left, dy: e.clientY - r.top, w: r.width, live: false, mouse: e.pointerType === 'mouse' };
+  };
+  useEffect(() => {
+    let raf = 0, scroll = 0;
+    const tick = () => { if (ref.current?.live) { if (scroll) window.scrollBy(0, scroll); raf = requestAnimationFrame(tick); } };
+    const move = (e) => {
+      const d = ref.current; if (!d || e.pointerId !== d.id) return;
+      if (!d.live) {
+        const x = Math.abs(e.clientX - d.x), y = e.clientY - d.y;
+        if (Math.hypot(x, y) < 7) return;
+        if (!d.mouse && y < x) { ref.current = null; return; }
+        d.live = true; setDrag(d.item); navigator.vibrate?.(8); raf = requestAnimationFrame(tick);
+      }
+      e.preventDefault();
+      if (ghost.current) ghost.current.style.transform = `translate(${e.clientX - d.dx}px, ${e.clientY - d.dy}px)`;
+      const h = window.innerHeight; scroll = e.clientY > h - 110 ? 11 : e.clientY < 90 ? -11 : 0;
+      mark(document.elementFromPoint(e.clientX, e.clientY)?.closest('[data-drop]') || null);
+    };
+    const end = (e) => {
+      const d = ref.current; if (!d || e.pointerId !== d.id) return;
+      const hit = d.live && e.type === 'pointerup' ? over.current : null;
+      if (d.live) { const stop = (c) => { c.stopPropagation(); c.preventDefault(); }; window.addEventListener('click', stop, { capture: true, once: true }); setTimeout(() => window.removeEventListener('click', stop, true), 60); }
+      mark(null); ref.current = null; scroll = 0; cancelAnimationFrame(raf); setDrag(null);
+      if (hit) drop.current(d.item, hit.dataset.drop);
+    };
+    const hold = (e) => { if (ref.current?.live) e.preventDefault(); };
+    window.addEventListener('pointermove', move, { passive: false }); window.addEventListener('pointerup', end); window.addEventListener('pointercancel', end); window.addEventListener('touchmove', hold, { passive: false });
+    return () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', end); window.removeEventListener('pointercancel', end); window.removeEventListener('touchmove', hold); cancelAnimationFrame(raf); };
+    // Set up once: redrawing the screen mid-drag must not stop the page from scrolling under the finger.
+  }, []);
+  const float = (node) => drag && createPortal(<div className="ghost" ref={(el) => { ghost.current = el; const d = ref.current; if (el && d && !el.style.transform) el.style.transform = `translate(${d.x - d.dx}px, ${d.y - d.dy}px)`; }} style={{ width: ref.current?.w }}>{node(drag)}</div>, document.body);
+  return { drag, start, float };
+}
+
+const Coin = ({ e }) => <><b>{e.label || e.vpa || 'No name'}</b><div className="num">+{rupees(e.remaining)}</div><small>{dayName(e.date)}</small></>;
+
+export function Match({ query }) {
+  const { base, off, month, setMonth, say } = useApp(), [run, busy] = useAction();
+  const { data: now, error } = useLoad(`/entries?month=${month}${offQuery(off)}`), { data: old } = useLoad(`/entries?month=${addMonths(month, -1)}${offQuery(off)}`);
+  const [held, setHeld] = useState(query.get('in')), [show, setShow] = useState('pay'), [boom, setBoom] = useState(null), want = query.get('out');
+  const list = [...(now || []), ...(old || [])], usable = (e) => e.remaining > 0 && e.bucket !== 'none';
+  const ins = list.filter((e) => e.direction === 'in' && usable(e) && !e.due_from && !e.split_of), outs = list.filter((e) => e.direction === 'out' && usable(e));
+  const join = async (inn, to) => {
+    if (busy) return;
+    if (to.startsWith('cat:')) { const c = base.categories.find((x) => x.id === to.slice(4)); if (await run(() => api('PATCH', `/entries/${inn.id}`, { category_id: c.id }))) { say(['flat', 'normal', 'extra', 'invest'].includes(c.grp) ? `Taken out of Earnings. It lowers ${c.name} instead.` : `Moved to ${c.name}.`); setHeld(null); } return; }
+    const o = outs.find((e) => e.id === to); if (!o) return;
+    const r = await run(() => api('POST', '/offsets', { in_id: inn.id, out_id: o.id }));
+    if (!r) return;
+    setHeld(null); const left = o.remaining - inn.remaining; setBoom({ a: inn.remaining, b: o.remaining, left }); setTimeout(() => setBoom(null), 1700);
+    say(left === 0 ? 'They cancel out.' : left > 0 ? `${rupees(left)} of the expense still counts.` : `${rupees(-left)} still counts as earning.`, { text: 'Undo', run: () => run(() => api('DELETE', `/offsets/${r.id}`), 'They count separately again.') });
+  };
+  const { drag, start, float } = useDrag(join);
+  const inn = drag || ins.find((e) => e.id === held);
+  // Closest amounts first once something is picked up, then closest dates.
+  const sorted = [...outs].sort((a, b) => (b.id === want) - (a.id === want) || (inn && !drag ? (b.remaining === inn.remaining) - (a.remaining === inn.remaining) : 0) || (a.date < b.date ? 1 : -1));
+  return <div className="main">
+    <Top title="Cancel out" back="/payments" sub="For money you received and passed on, or a friend's share." />
+    <BankFilter />
+    <MonthPick onpage month={month} set={setMonth} today={base.today} />
+    {!now ? <Loading error={error} /> : <>
+      <div className="stickytop"><div className="day" style={{ paddingBottom: 2 }}><span className="in">Money in</span><span className="soft small">{held ? 'Now tap what it cancels' : 'Drag one down, or tap it'}</span></div>
+        {ins.length ? <div className="tray">{ins.map((e) => <button key={e.id} className={`coin ${drag?.id === e.id ? 'lifted' : ''}`} aria-pressed={held === e.id} onPointerDown={(x) => start(x, e)} onClick={() => setHeld(held === e.id ? null : e.id)} onContextMenu={(x) => x.preventDefault()}><Coin e={e} /></button>)}</div> : <p className="note" style={{ margin: '8px 0 14px' }}>No money in is left to match in these two months.</p>}</div>
+      <Seg label="Match with" value={show} set={setShow} options={[['pay', 'An expense'], ['cat', 'A category']]} />
+      {show === 'pay' ? (sorted.length ? <section className="rows">{sorted.map((e) => { const c = base.categories.find((x) => x.id === e.category_id), left = inn ? e.remaining - inn.remaining : null; return <button key={e.id} data-drop={e.id} className="row target" style={{ '--c': `var(--${c?.grp || 'unsorted'})` }} onClick={() => (held ? join(ins.find((x) => x.id === held), e.id) : say('Choose the money in first, then tap the expense.'))}><div className="badge">{c?.icon || '❔'}</div><div style={{ minWidth: 0 }}><b>{e.label || e.vpa || 'No name'}</b><small>{dayName(e.date)}{inn && <span className={left === 0 ? 'zero' : ''}>{left === 0 ? 'Cancels to ₹0' : left > 0 ? `Leaves ${rupees(left)}` : `Leaves ${rupees(-left)} in`}</span>}</small></div><div className="amt num out">−{rupees(e.remaining)}</div></button>; })}</section> : <div className="card empty"><span>No expenses are left to match in these two months.</span></div>)
+        : <div className="form">{['flat', 'normal', 'extra'].map((g) => <div key={g}><h3 style={{ marginBottom: 8 }}>{base.groups.find((x) => x.id === g).name}</h3><div className="catdrop">{base.categories.filter((c) => c.grp === g && !c.hidden).map((c) => <button key={c.id} data-drop={`cat:${c.id}`} className="catbtn" style={{ '--c': `var(--${g})` }} onClick={() => (held ? join(ins.find((x) => x.id === held), `cat:${c.id}`) : say('Choose the money in first, then tap a category.'))}><span>{c.icon}</span>{c.name}</button>)}</div></div>)}</div>}
+      <p className="soft small"><Icon name="swap" /> Shows this month and the one before. To undo later, open either payment.</p>
+    </>}
+    {float((e) => <div className="coin"><Coin e={e} /></div>)}
+    {boom && <div className="boom" aria-hidden="true"><div><div className="sums"><span style={{ color: '#7fe3ae' }}>+{rupees(boom.a)}</span><span style={{ color: '#ff9d95' }}>−{rupees(boom.b)}</span></div><div className="res">{boom.left === 0 ? '₹0' : rupees(-boom.left, { sign: true })}</div></div></div>}
+  </div>;
+}

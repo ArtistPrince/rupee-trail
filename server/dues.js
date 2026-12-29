@@ -1,0 +1,184 @@
+import { randomUUID } from 'node:crypto';
+import { addDays, addMonths, daysInMonth, indiaNow, dayName, monthName } from '../shared/dates.js';
+import { rupees } from '../shared/money.js';
+import { comparePayees, payeeKeys } from '../shared/labels.js';
+
+const bad = (m, status = 400) => Object.assign(new Error(m), { status });
+
+// ---- Dues: money given to a friend that should come back ----
+
+export async function listDues(db) {
+  const dues = await db.query(`select d.*, e.label as entry_label, coalesce((select sum(amount) from due_payments p where p.due_id = d.id), 0)::bigint as paid
+    from dues d left join entries e on e.id = d.entry_id where d.status <> 'dropped' order by d.status desc, coalesce(d.due_on, '9999'), d.given_on desc`);
+  const open = dues.filter((d) => d.status === 'open');
+  // Money that arrived after the due and looks like it came from the same person.
+  const since = open.map((d) => d.given_on).sort()[0];
+  const incoming = since ? await db.query(`select e.id, e.date, e.amount, e.label, e.payee, e.vpa from entries e where e.direction = 'in' and e.status = 'ok' and e.date >= $1
+    and not exists (select 1 from due_payments p where p.entry_id = e.id) and not exists (select 1 from offsets o where o.in_id = e.id) and not exists (select 1 from split_payments s where s.entry_id = e.id) order by e.date desc limit 300`, [since]) : [];
+  return dues.map((d) => {
+    const left = Number(d.amount) - Number(d.paid);
+    const match = d.status === 'open' ? incoming.find((e) => e.date >= d.given_on && Number(e.amount) <= left && samePerson(d.person, e)) : null;
+    return { ...d, amount: Number(d.amount), paid: Number(d.paid), left, match: match ? { id: match.id, date: match.date, amount: Number(match.amount), label: match.label || match.payee } : null };
+  });
+}
+const samePerson = (person, e) => comparePayees({ payee: person }, { payee: e.label || e.payee, vpa: null }) === 'same' || comparePayees({ payee: person }, { payee: e.payee, vpa: e.vpa }) === 'same';
+
+export async function addDue(db, b) {
+  let given = b.given_on, amount = b.amount;
+  if (b.entry_id) {
+    const [e] = await db.query("select * from entries where id = $1 and direction = 'out'", [b.entry_id]);
+    if (!e) throw bad('Choose a payment that went out.');
+    const [{ held }] = await db.query("select coalesce(sum(amount), 0)::bigint as held from dues where entry_id = $1 and status <> 'dropped'", [e.id]);
+    given = e.date; amount ||= Number(e.amount) - Number(held);
+    if (amount > Number(e.amount) - Number(held)) throw bad(`Only ${rupees(Number(e.amount) - Number(held))} of this payment is free to mark as due.`);
+  }
+  if (!amount) throw bad('Enter the amount.');
+  const id = randomUUID();
+  await db.query('insert into dues (id, person, amount, given_on, due_on, note, entry_id) values ($1,$2,$3,$4,$5,$6,$7)', [id, b.person, amount, given || indiaNow().date, b.due_on || null, b.note || null, b.entry_id || null]);
+  return { id };
+}
+
+/** Clears a due, wholly or in part. With an entry, that money leaves Earnings and cancels against the due. */
+export async function payDue(db, id, { entry_id, amount } = {}) {
+  return db.tx(async (t) => {
+    const [d] = await t.query("select d.*, coalesce((select sum(amount) from due_payments p where p.due_id = d.id), 0)::bigint as paid from dues d where id = $1 and status = 'open'", [id]);
+    if (!d) throw bad('This due is already closed.');
+    const left = Number(d.amount) - Number(d.paid);
+    let take = amount || left, on = indiaNow().date;
+    if (entry_id) {
+      const [e] = await t.query("select e.*, coalesce((select sum(amount) from due_payments p where p.entry_id = e.id), 0)::bigint + coalesce((select sum(amount) from offsets o where o.in_id = e.id), 0)::bigint as used from entries e where id = $1 and direction = 'in'", [entry_id]);
+      if (!e) throw bad('Choose money that came in.');
+      take = Math.min(left, Number(e.amount) - Number(e.used)); on = e.date;
+    }
+    take = Math.min(take, left);
+    if (take <= 0) throw bad('That money has already been used for something else.');
+    await t.query('insert into due_payments (id, due_id, entry_id, amount, paid_on) values ($1,$2,$3,$4,$5)', [randomUUID(), id, entry_id || null, take, on]);
+    if (take === left) await t.query("update dues set status = 'cleared', cleared_on = $2 where id = $1", [id, on]);
+    return { ok: true, left: left - take };
+  });
+}
+export async function reopenDue(db, id) {
+  await db.tx(async (t) => {
+    await t.query('delete from due_payments where due_id = $1', [id]);
+    await t.query("update dues set status = 'open', cleared_on = null where id = $1", [id]);
+  });
+  return { ok: true };
+}
+
+// ---- Splits: one bill shared every month, like Spotify ----
+
+export async function listSplits(db) {
+  const splits = await db.query('select * from splits where active order by created_at');
+  const members = await db.query('select * from split_members where active order by sort, name');
+  const pays = await db.query('select p.*, e.date, e.label from split_payments p left join entries e on e.id = p.entry_id');
+  const now = indiaNow().date.slice(0, 7);
+  return splits.map((s) => {
+    const from = s.start_month > now ? now : s.start_month;
+    const months = []; for (let m = now; m >= from && months.length < 12; m = addMonths(m, -1)) months.unshift(m);
+    return { ...s, months, members: members.filter((m) => m.split_id === s.id).map((m) => ({ ...m, share: Number(m.share), paid: Object.fromEntries(pays.filter((p) => p.member_id === m.id).map((p) => [p.month, { id: p.id, entry_id: p.entry_id, date: p.date, amount: Number(p.amount), by: p.made_by, label: p.label }])) })) };
+  });
+}
+
+export async function saveSplit(db, id, b) {
+  return db.tx(async (t) => {
+    if (id) await t.query('update splits set name=$2, icon=$3, category_id=$4, start_month=$5 where id=$1', [id, b.name, b.icon || '🔁', b.category_id || 'subscriptions', b.start_month]);
+    else { id = randomUUID(); await t.query('insert into splits (id, name, icon, category_id, start_month) values ($1,$2,$3,$4,$5)', [id, b.name, b.icon || '🔁', b.category_id || 'subscriptions', b.start_month || indiaNow().date.slice(0, 7)]); }
+    const keep = [];
+    for (const [i, m] of b.members.entries()) {
+      if (m.id) { await t.query('update split_members set name=$2, share=$3, sort=$4 where id=$1 and split_id=$5', [m.id, m.name, m.share, i, id]); keep.push(m.id); }
+      else { const mid = randomUUID(); await t.query('insert into split_members (id, split_id, name, share, sort) values ($1,$2,$3,$4,$5)', [mid, id, m.name, m.share, i]); keep.push(mid); }
+    }
+    await t.query('delete from split_members where split_id = $1 and not (id = any($2::uuid[]))', [id, keep]);
+    await matchSplits(t, null);
+    return { id };
+  });
+}
+
+/** Ticks off shares: money in, from that person, for exactly their share (or whole months of it). */
+export async function matchSplits(t, sinceDate) {
+  const members = await t.query("select m.*, s.start_month, s.category_id from split_members m join splits s on s.id = m.split_id where m.active and s.active");
+  if (!members.length) return;
+  const start = members.map((m) => m.start_month).sort()[0];
+  const from = sinceDate && sinceDate > `${start}-01` ? sinceDate : `${start}-01`;
+  const money = await t.query(`select * from entries e where direction = 'in' and status = 'ok' and date >= $1 and not exists (select 1 from split_payments p where p.entry_id = e.id)
+    and not exists (select 1 from due_payments d where d.entry_id = e.id) and not exists (select 1 from offsets o where o.in_id = e.id) and pair_id is null order by date, time`, [from]);
+  if (!money.length) return;
+  const skips = new Set((await t.query('select * from split_skips')).map((s) => `${s.member_id}|${s.entry_id}`));
+  const paid = new Set((await t.query('select member_id, month from split_payments')).map((p) => `${p.member_id}|${p.month}`));
+  for (const e of money) {
+    const keys = payeeKeys(e);
+    const fits = members.filter((m) => !skips.has(`${m.id}|${e.id}`) && e.date.slice(0, 7) >= m.start_month && Number(e.amount) % Number(m.share) === 0 && Number(e.amount) / Number(m.share) <= 12
+      && (m.keys.some((k) => keys.includes(k)) || samePerson(m.name, e)));
+    // Two people who fit equally well are left for the person to settle.
+    const exact = fits.filter((m) => m.keys.some((k) => keys.includes(k)));
+    const m = exact.length === 1 ? exact[0] : fits.length === 1 ? fits[0] : null;
+    if (m) await tick(t, m, e, Number(e.amount) / Number(m.share), paid, 'auto');
+  }
+}
+async function tick(t, m, e, count, paid, by) {
+  const month = e.date.slice(0, 7);
+  // This month first, then the oldest unpaid month, then months ahead.
+  const order = [month]; for (let x = m.start_month; x < month; x = addMonths(x, 1)) order.push(x); for (let i = 1; i <= 12; i++) order.push(addMonths(month, i));
+  for (const x of order) {
+    if (!count) break;
+    if (paid.has(`${m.id}|${x}`)) continue;
+    await t.query('insert into split_payments (id, member_id, month, entry_id, amount, made_by) values ($1,$2,$3,$4,$5,$6) on conflict do nothing', [randomUUID(), m.id, x, e.id, m.share, by]);
+    paid.add(`${m.id}|${x}`); count--;
+  }
+  // Counting it under the bill's own category leaves only the person's own share as spending.
+  if (e.category_by !== 'you' && m.category_id) await t.query("update entries set category_id = $2, category_by = 'split' where id = $1", [e.id, m.category_id]);
+}
+
+export async function markSplit(db, memberId, { month, entry_id }) {
+  return db.tx(async (t) => {
+    const [m] = await t.query('select m.*, s.category_id, s.start_month from split_members m join splits s on s.id = m.split_id where m.id = $1', [memberId]);
+    if (!m) throw bad('Not found', 404);
+    await t.query('delete from split_payments where member_id = $1 and month = $2', [memberId, month]);
+    await t.query("insert into split_payments (id, member_id, month, entry_id, amount, made_by) values ($1,$2,$3,$4,$5,'you')", [randomUUID(), memberId, month, entry_id || null, m.share]);
+    if (entry_id) {
+      const [e] = await t.query("select * from entries where id = $1 and direction = 'in'", [entry_id]);
+      if (!e) throw bad('Choose money that came in.');
+      await t.query('delete from split_skips where member_id = $1 and entry_id = $2', [memberId, entry_id]);
+      // Remember how this person's name or UPI ID shows up, so next month is automatic.
+      const keys = [...new Set([...m.keys, ...payeeKeys(e)])].slice(-12);
+      await t.query('update split_members set keys = $2::text[] where id = $1', [memberId, keys]);
+      if (m.category_id) await t.query("update entries set category_id = $2, category_by = 'split' where id = $1", [entry_id, m.category_id]);
+    }
+    return { ok: true };
+  });
+}
+export async function unmarkSplit(db, memberId, month) {
+  return db.tx(async (t) => {
+    const gone = await t.query('delete from split_payments where member_id = $1 and month = $2 returning entry_id', [memberId, month]);
+    for (const g of gone) if (g.entry_id) {
+      await t.query('insert into split_skips (member_id, entry_id) values ($1,$2) on conflict do nothing', [memberId, g.entry_id]);
+      await t.query("update entries set category_id = null, category_by = null where id = $1 and category_by = 'split' and not exists (select 1 from split_payments where entry_id = $1)", [g.entry_id]);
+    }
+    return { ok: true };
+  });
+}
+
+// ---- Reminders ----
+
+/** Everything worth reminding about on `today`. Each has a key, so it is only ever sent once. */
+export async function remindersFor(db, today = indiaNow().date) {
+  const out = [];
+  const dues = (await listDues(db)).filter((d) => d.status === 'open');
+  for (const d of dues) {
+    if (!d.due_on) continue;
+    if (today >= addDays(d.due_on, -3) && today < d.due_on) out.push({ key: `due:${d.id}:${d.due_on}:before`, title: `${d.person} owes you ${rupees(d.left)}`, body: `It is due on ${dayName(d.due_on)}.`, url: '/dues' });
+    else if (today >= d.due_on && today <= addDays(d.due_on, 7)) out.push({ key: `due:${d.id}:${d.due_on}:day`, title: `${rupees(d.left)} from ${d.person}`, body: `${today === d.due_on ? 'It is due today.' : `It was due on ${dayName(d.due_on)}.`} Mark it cleared once the money is in.`, url: '/dues' });
+  }
+  const month = today.slice(0, 7);
+  if (dues.length && Number(today.slice(8)) <= 7) {
+    const total = dues.reduce((s, d) => s + d.left, 0), people = new Set(dues.map((d) => d.person)).size;
+    out.push({ key: `dues-month:${month}`, title: `${rupees(total)} is still to come back`, body: `From ${people} ${people === 1 ? 'person' : 'people'}. Open Dues to see who.`, url: '/dues' });
+  }
+  const ending = Number(today.slice(8)) === daysInMonth(month) ? month : Number(today.slice(8)) <= 7 ? addMonths(month, -1) : null;
+  if (ending) for (const s of await listSplits(db)) {
+    if (s.start_month > ending) continue;
+    const late = s.members.filter((m) => !m.paid[ending]);
+    if (late.length) out.push({ key: `split:${s.id}:${ending}`, title: `${s.name}: ${late.length} of ${s.members.length} still to pay for ${monthName(ending).split(' ')[0]}`, body: `${late.map((m) => m.name).join(', ')}. That's ${rupees(late.reduce((a, m) => a + m.share, 0))}.`, url: `/dues/${s.id}` });
+  }
+  return out;
+}

@@ -1,0 +1,105 @@
+import { useState } from 'react';
+import { rupees, toPaise } from '../shared/money.js';
+import { dayName, dayNumber, monthName } from '../shared/dates.js';
+import { useApp, useLoad, useAction, api, go, Icon, Tick, Waves, Count, Sheet, Loading, Amount, Top } from './lib.jsx';
+import { DueForm } from './Payments.jsx';
+
+const initials = (n) => n.split(/\s+/).map((w) => w[0]).join('').slice(0, 2).toUpperCase();
+
+export function Dues({ splitId }) {
+  const { data, error } = useLoad('/dues');
+  const [adding, setAdding] = useState(false), [editing, setEditing] = useState(null);
+  if (!data) return <div className="main"><Top title="Dues" /><Loading error={error} /></div>;
+  const split = data.splits.find((s) => s.id === splitId);
+  return <div className="main">
+    <Top title="Dues"><button className="icon" onClick={() => (split ? setEditing(split) : setAdding(true))} aria-label={split ? `Change ${split.name}` : 'Add a due'}><Icon name={split ? 'gear' : 'plus'} /></button></Top>
+    <div className="chips" role="tablist"><button className="chip" role="tab" aria-selected={!split} onClick={() => go('/dues')}>From friends</button>{data.splits.map((s) => <button key={s.id} className="chip" role="tab" aria-selected={s.id === splitId} onClick={() => go(`/dues/${s.id}`)}>{s.icon} {s.name}</button>)}<button className="chip" onClick={() => setEditing({})}>+ Shared bill</button></div>
+    {split ? <Split key={split.id} s={split} /> : <Friends dues={data.dues} add={() => setAdding(true)} />}
+    {adding && <Sheet title="Add a due" onClose={() => setAdding(false)}><DueForm onDone={() => setAdding(false)} /></Sheet>}
+    {editing && <SplitSheet s={editing} onClose={() => setEditing(null)} />}
+  </div>;
+}
+
+function Friends({ dues, add }) {
+  const open = dues.filter((d) => d.status === 'open'), done = dues.filter((d) => d.status === 'cleared');
+  return <div className="main rise" style={{ padding: 0, margin: 0, maxWidth: 'none' }}>
+    <section className="duehero"><Waves ink="#241500" /><div style={{ fontWeight: 600 }}>Still to come back to you</div><div className="big num"><Count value={open.reduce((n, d) => n + d.left, 0)} /></div><div>{open.length ? `From ${new Set(open.map((d) => d.person)).size === 1 ? '1 person' : `${new Set(open.map((d) => d.person)).size} people`}. None of it counts as your spending.` : 'Nobody owes you anything right now.'}</div></section>
+    {open.map((d) => <Due key={d.id} d={d} />)}
+    {!open.length && <div className="card empty"><b>Lent someone money?</b><span>Open that payment and choose "Someone owes me for this", or add one here.</span><button className="btn go" onClick={add}>Add a due</button></div>}
+    {done.length > 0 && <><h2 style={{ marginTop: 6 }}>Cleared</h2>{done.slice(0, 30).map((d) => <Due key={d.id} d={d} />)}</>}
+  </div>;
+}
+function when(d, today) { const n = dayNumber(d) - dayNumber(today); return n < 0 ? `was due ${dayName(d)}` : n === 0 ? 'due today' : n === 1 ? 'due tomorrow' : `due ${dayName(d)}`; }
+
+function Due({ d }) {
+  const { base } = useApp(), [run, busy] = useAction(), [how, setHow] = useState(null);
+  const cleared = d.status === 'cleared';
+  return <article className={`duecard ${cleared ? 'cleared' : ''}`}>
+    <div className="line"><h2>{d.person}</h2><span className={`num ${cleared ? 'in' : 'due'}`}>{cleared ? <>✓ {rupees(d.amount)}</> : rupees(d.left)}</span></div>
+    <p className="soft small">Given on {dayName(d.given_on)}{d.entry_label && d.entry_label !== d.person ? ` for ${d.entry_label}` : ''}{cleared ? `, back on ${dayName(d.cleared_on)}` : d.due_on ? `, ${when(d.due_on, base.today)}` : ''}.{d.paid > 0 && !cleared ? ` ${rupees(d.paid)} of ${rupees(d.amount)} is already back.` : ''}{d.note ? ` ${d.note}` : ''}</p>
+    {cleared ? <button className="textbtn" disabled={busy} onClick={() => run(() => api('POST', `/dues/${d.id}/reopen`), 'Open again.')}>Reopen this due</button> : <>
+      {d.match && <div className="note in">{rupees(d.match.amount)} came from {d.match.label} on {dayName(d.match.date)}. <button className="btn in wide" style={{ marginTop: 10, background: 'var(--in-fill)', color: '#fff' }} disabled={busy} onClick={() => run(() => api('POST', `/dues/${d.id}/clear`, { entry_id: d.match.id }), (r) => cleared || r)}>Yes, clear this due</button></div>}
+      <div className="btnrow"><button className="btn due" onClick={() => setHow('clear')}>Due cleared</button><button className="btn" onClick={() => setHow('edit')}>Change</button></div></>}
+    {how === 'clear' && <ClearSheet d={d} onClose={() => setHow(null)} />}
+    {how === 'edit' && <EditDue d={d} onClose={() => setHow(null)} />}
+  </article>;
+}
+
+/** Choosing which money in was theirs is what makes the old due and the new payment cancel. */
+export function PickMoneyIn({ since, near, choose, busy }) {
+  const { data, error } = useLoad(`/entries?direction=in&month=${since.slice(0, 7)}`), next = useLoad('/entries?direction=in&month=' + near.slice(0, 7));
+  if (!data || !next.data) return <Loading error={error} />;
+  const list = [...new Map([...next.data, ...data].map((e) => [e.id, e])).values()].filter((e) => e.date >= since && e.remaining > 0 && !e.due_from && !e.split_of);
+  return list.length ? <div className="rows">{list.map((e) => <button key={e.id} className="row" disabled={busy} style={{ '--c': 'var(--in-fill)' }} onClick={() => choose(e)}><div className="badge">💰</div><div><b>{e.label || e.vpa || 'No name'}</b><small>{dayName(e.date)}</small></div><div className="amt num in">+{rupees(e.remaining)}</div></button>)}</div> : <p className="soft small">No money has come in since then. It may arrive with your next message or statement.</p>;
+}
+function ClearSheet({ d, onClose }) {
+  const { base, say } = useApp(), [run, busy] = useAction(), [part, setPart] = useState(String(d.left / 100));
+  const done = (r) => { if (r) { say(r.left ? `${rupees(r.left)} is still due.` : `${d.person}'s due is cleared. Both sides cancel.`); onClose(); } };
+  return <Sheet title={`Clear ${d.person}'s due`} onClose={onClose}>
+    <div><h3 style={{ marginBottom: 4 }}>Which payment was it?</h3><p className="soft small" style={{ marginBottom: 12 }}>The payment you choose stops counting as earning and cancels against this due.</p><PickMoneyIn since={d.given_on} near={base.today} busy={busy} choose={(e) => run(() => api('POST', `/dues/${d.id}/clear`, { entry_id: e.id })).then(done)} /></div>
+    <form className="card form" onSubmit={(e) => { e.preventDefault(); run(() => api('POST', `/dues/${d.id}/clear`, { amount: toPaise(part) })).then(done); }}><h3>Paid in cash, or another way?</h3><label className="field"><span>Amount</span><Amount value={part} set={setPart} /></label><button className="btn go" disabled={busy}>Mark as paid</button></form>
+  </Sheet>;
+}
+function EditDue({ d, onClose }) {
+  const [run, busy] = useAction(), [person, setPerson] = useState(d.person), [on, setOn] = useState(d.due_on || ''), [note, setNote] = useState(d.note || '');
+  return <Sheet title="Change this due" onClose={onClose}><form className="form" onSubmit={async (e) => { e.preventDefault(); if (await run(() => api('PATCH', `/dues/${d.id}`, { person, due_on: on || null, note }), 'Saved.')) onClose(); }}><label className="field"><span>Name</span><input className="input" required value={person} onChange={(e) => setPerson(e.target.value)} /></label><label className="field"><span>Due date</span><input className="input" type="date" value={on} onChange={(e) => setOn(e.target.value)} /></label><label className="field"><span>Note</span><input className="input" value={note} onChange={(e) => setNote(e.target.value)} /></label><button className="btn go" disabled={busy}>Save</button></form>
+    <button className="btn danger wide" disabled={busy} onClick={async () => { if (await run(() => api('DELETE', `/dues/${d.id}`), d.entry_id ? 'It counts as your spending now.' : 'Removed.')) onClose(); }}>{d.entry_id ? 'Not coming back: count it as my expense' : 'Remove this due'}</button></Sheet>;
+}
+
+// ---- A bill shared every month ----
+function Split({ s }) {
+  const { base } = useApp(), [month, setMonth] = useState(s.months.at(-1)), [who, setWho] = useState(null);
+  const paid = s.members.filter((m) => m.paid[month]), total = s.members.reduce((n, m) => n + m.share, 0), got = paid.reduce((n, m) => n + m.share, 0);
+  const name = monthName(month).split(' ')[0];
+  return <div className="main rise" style={{ padding: 0, margin: 0, maxWidth: 'none' }}>
+    <section className="duehero" style={paid.length === s.members.length ? { background: 'var(--in-fill)', color: '#fff' } : undefined}><Waves ink={paid.length === s.members.length ? '#fff' : '#241500'} /><div style={{ fontWeight: 600 }}>{s.name}, {monthName(month)}</div><div className="big num"><Count value={got} /></div><div>{paid.length === s.members.length ? `Everyone has paid for ${name}.` : `of ${rupees(total)} is in. ${s.members.length - paid.length} of ${s.members.length} still to pay.`}</div></section>
+    {s.months.length > 1 && <div className="chips">{[...s.months].reverse().map((m) => <button key={m} className="chip" aria-pressed={m === month} onClick={() => setMonth(m)}>{monthName(m, true)}{s.members.every((x) => x.paid[m]) ? ' ✓' : ''}</button>)}</div>}
+    <section className="rows">{s.members.map((m) => { const p = m.paid[month]; return <button key={m.id} className="member" style={{ width: '100%' }} onClick={() => setWho(m)}><div className={`tick ${p ? 'paid' : ''}`}>{p ? <Tick /> : initials(m.name)}</div><div style={{ minWidth: 0 }}><b>{m.name}</b><div className="soft small">{p ? (p.entry_id ? `Paid on ${dayName(p.date)}${p.by === 'auto' ? ', found by itself' : ''}` : 'Marked as paid') : `Not paid for ${name} yet`}</div></div><span className={`num ${p ? 'in' : 'due'}`} style={{ fontWeight: 680, fontSize: 18 }}>{rupees(m.share)}</span></button>; })}</section>
+    <p className="soft small">When money arrives from someone here for exactly their share, they are ticked by themselves. It then lowers {s.name} in your spending, so only your own part counts. At month end, you get one reminder naming anyone who hasn't paid.</p>
+    {who && <MemberSheet m={who} s={s} month={month} today={base.today} onClose={() => setWho(null)} />}
+  </div>;
+}
+function MemberSheet({ m, s, month, today, onClose }) {
+  const [run, busy] = useAction(), p = m.paid[month], name = monthName(month);
+  const act = (f, msg) => run(f, msg).then((r) => r && onClose());
+  return <Sheet title={`${m.name}, ${name}`} onClose={onClose}>{p ? <><p>{p.entry_id ? `${rupees(p.amount)} came from ${p.label || 'this person'} on ${dayName(p.date)}.` : 'You marked this as paid.'}</p><button className="btn wide" disabled={busy} onClick={() => act(() => api('DELETE', `/members/${m.id}/paid/${month}`), 'Unticked. That payment will not be matched to them again.')}>This is wrong, untick it</button></> : <>
+    <div><h3 style={{ marginBottom: 4 }}>Did one of these come from {m.name}?</h3><p className="soft small" style={{ marginBottom: 12 }}>Your choice is remembered, so the same name or UPI ID is matched by itself next month.</p><PickMoneyIn since={`${month}-01`} near={today} busy={busy} choose={(e) => act(() => api('POST', `/members/${m.id}/paid`, { month, entry_id: e.id }), `${m.name} is ticked for ${name}.`)} /></div>
+    <button className="btn go wide" disabled={busy} onClick={() => act(() => api('POST', `/members/${m.id}/paid`, { month }), `${m.name} is ticked for ${name}.`)}>Paid in cash, or another way</button></>}
+  </Sheet>;
+}
+function SplitSheet({ s, onClose }) {
+  const { base, say } = useApp(), [run, busy] = useAction();
+  const [name, setName] = useState(s.name || ''), [cat, setCat] = useState(s.category_id || 'subscriptions'), [from, setFrom] = useState(s.start_month || base.today.slice(0, 7)), [share, setShare] = useState(s.members ? String(s.members[0].share / 100) : ''), [sure, setSure] = useState(false);
+  const [people, setPeople] = useState(s.members?.map((m) => ({ id: m.id, name: m.name, share: String(m.share / 100) })) || Array.from({ length: 5 }, () => ({ name: '', share: '' })));
+  const put = (i, v) => setPeople(people.map((p, k) => (k === i ? { ...p, ...v } : p)));
+  const save = async (e) => { e.preventDefault(); const members = people.filter((p) => p.name.trim()).map((p) => ({ id: p.id, name: p.name, share: toPaise(p.share || share) })); const r = await run(() => api(s.id ? 'PATCH' : 'POST', s.id ? `/splits/${s.id}` : '/splits', { name, category_id: cat, start_month: from, icon: base.categories.find((c) => c.id === cat)?.icon, members })); if (r) { say('Saved.'); onClose(); go(`/dues/${r.id}`); } };
+  return <Sheet title={s.id ? `Change ${s.name}` : 'New shared bill'} onClose={onClose}><form className="form" onSubmit={save}>
+    <label className="field"><span>What is it?</span><input className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder="Spotify" required maxLength={40} /></label>
+    <div className="pair"><label className="field"><span>Each person's share</span><Amount value={share} set={(v) => { setShare(v); setPeople(people.map((p) => ({ ...p, share: '' }))); }} required /></label><label className="field"><span>First month</span><input className="input" type="month" value={from} max={base.today.slice(0, 7)} onChange={(e) => setFrom(e.target.value)} required /></label></div>
+    <label className="field"><span>Counts under</span><select className="input" value={cat} onChange={(e) => setCat(e.target.value)}>{base.categories.filter((c) => ['flat', 'normal', 'extra'].includes(c.grp)).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
+    <div className="field"><span>People who pay you (leave yourself out)</span>{people.map((p, i) => <div key={i} style={{ display: 'grid', gridTemplateColumns: '1fr 92px 44px', gap: 8 }}><input className="input" aria-label={`Person ${i + 1}`} placeholder={`Person ${i + 1}`} value={p.name} onChange={(e) => put(i, { name: e.target.value })} maxLength={60} /><Amount aria-label={`Share of person ${i + 1}`} value={p.share} placeholder={share || '0'} set={(v) => put(i, { share: v })} /><button type="button" className="icon plain" aria-label={`Remove person ${i + 1}`} onClick={() => setPeople(people.filter((_, k) => k !== i))}><Icon name="close" /></button></div>)}<button type="button" className="textbtn" onClick={() => setPeople([...people, { name: '', share: '' }])}>Add a person</button></div>
+    <p className="soft small">Use the name their bank or UPI app shows. If it differs, tap them after their first payment and choose it once.</p>
+    <button className="btn go wide" disabled={busy || !people.some((p) => p.name.trim())}>Save</button></form>
+    {s.id && (sure ? <div className="btnrow"><button className="btn danger" disabled={busy} onClick={async () => { if (await run(() => api('DELETE', `/splits/${s.id}`), 'Removed.')) { onClose(); go('/dues'); } }}>Yes, remove it</button><button className="btn" onClick={() => setSure(false)}>Keep it</button></div> : <button className="btn danger wide" onClick={() => setSure(true)}>Remove this shared bill</button>)}
+  </Sheet>;
+}

@@ -1,0 +1,276 @@
+import { test, before, after, beforeEach } from 'node:test';
+import assert from 'node:assert/strict';
+import { start } from './helpers.js';
+import { takeMessage } from '../server/ingest.js';
+import { dailyReminders } from '../server/push.js';
+import { remindersFor, listSplits, matchSplits } from '../server/dues.js';
+import { indiaNow, addDays, addMonths } from '../shared/dates.js';
+
+let s; const today = indiaNow().date, M = addMonths(today.slice(0, 7), -1); // last month, so every date is in the past
+const D = (n) => `${M}-${String(n).padStart(2, '0')}`;
+const dmy = (d) => `${d.slice(8)}-${d.slice(5, 7)}-${d.slice(2, 4)}`;
+const at = (d, t = '12:00') => new Date(`${d}T${t}:00+05:30`);
+const pnb = ({ amt, d, t = '10:15:00', ref, acc = '1234', to = '' }) => `A/c XX${acc} debited INR ${amt} Dt ${dmy(d)} ${t} ${to}thru UPI:${ref}.Bal INR 5000.00 Not u?-PNB`;
+const pnbIn = ({ amt, d, t = '10:15:00', ref, acc = '1234', from }) => `Ac XXXXXXXX0000${acc} Credited with Rs.${amt} , ${dmy(d)} ${t} thru UPI/${ref} From ${from}/. Aval Bal 6000.00 CR -PNB`;
+const sms = (text, d) => takeMessage(s.db, text, { receivedAt: at(d) });
+const row = (o) => ({ time: null, ref: null, balance: null, payee: null, vpa: null, narration: '', direction: 'out', ...o });
+const upload = (rows, more = {}) => s.ok('POST', '/api/imports', { kind: 'bank', name: 'statement.pdf', bank: 'PNB', last4: '1234', rows, ...more });
+const sum = (q = '') => s.ok('GET', `/api/summary?month=${M}${q}`);
+const list = (q = '') => s.ok('GET', `/api/entries?month=${M}${q}`);
+
+before(async () => { s = await start(); await s.signIn(); });
+after(() => s.stop());
+beforeEach(() => s.ok('POST', '/api/erase', { password: process.env.APP_PASSWORD }));
+
+test('a payment seen in SMS, PDF and Excel is counted once', async () => {
+  assert.equal((await sms(pnb({ amt: '250.00', d: D(5), ref: '600000000001', to: 'to SWIGGY ' }), D(5))).result, 'added');
+  const pdf = await upload([row({ date: D(5), amount: 25000, ref: '600000000001', balance: 500000, narration: 'UPI/DR/600000000001/SWIGGY/YESB/swiggy@yesb' })]);
+  assert.deepEqual([pdf.added, pdf.joined], [0, 1]);
+  const xls = await upload([row({ date: D(5), amount: 25000, balance: 500000, narration: 'UPI/DR/6000 00000001/SWIGGY' })], { name: 'statement.xls' });
+  assert.deepEqual([xls.added, xls.joined], [0, 1]);
+  assert.equal((await sum()).now.spent, 25000);
+});
+test('the same file twice adds nothing', async () => {
+  const rows = [row({ date: D(3), amount: 2000, narration: 'TEA' }), row({ date: D(3), amount: 2000, narration: 'TEA' })];
+  assert.equal((await upload(rows)).added, 2);
+  const again = await upload(rows);
+  assert.deepEqual([again.added, again.joined, again.repeated], [0, 0, 2]);
+  assert.equal((await sum()).now.spent, 4000);
+});
+test('several automations firing for one SMS save it once', async () => {
+  const m = pnb({ amt: '99.00', d: D(5), ref: '600000000009' });
+  const r = await Promise.all([sms(m, D(5)), sms(m, D(5)), sms(m, D(5))]);
+  assert.deepEqual(r.map((x) => x.result).sort(), ['added', 'repeated', 'repeated']);
+  assert.equal((await list()).length, 1);
+});
+test('same amount, date and minute but different UPI references stay two payments', async () => {
+  await sms(pnb({ amt: '10.00', d: D(5), ref: '600000000011' }), D(5));
+  await sms(pnb({ amt: '10.00', d: D(5), ref: '600000000012' }), D(5));
+  assert.equal((await list()).length, 2);
+});
+test('no reference anywhere: same amount, date and time is one', async () => {
+  await sms(`Rs.75.00 debited from A/c XX1234 on ${dmy(D(5))} 10:15 -PNB`, D(5));
+  const r = await upload([row({ date: D(5), time: '10:15', amount: 7500, narration: 'SHOP' })]);
+  assert.equal(r.joined, 1);
+});
+test('no reference and a clearly different time is two', async () => {
+  await sms(`Rs.75.00 debited from A/c XX1234 on ${dmy(D(5))} 10:15 -PNB`, D(5));
+  assert.equal((await upload([row({ date: D(5), time: '18:40', amount: 7500, narration: 'SHOP' })])).added, 1);
+});
+test('money in and money out of the same amount and minute stay separate', async () => {
+  await sms(pnb({ amt: '500.00', d: D(5), ref: '600000000021', to: 'to ANITA ' }), D(5));
+  await sms(pnbIn({ amt: '500.00', d: D(5), ref: '600000000022', from: 'ROHIT SINGH' }), D(5));
+  const x = await sum();
+  assert.equal(x.now.spent, 50000); assert.equal(x.now.earned, 50000);
+});
+test('two equal teas on one day in both SMS and statement stay two', async () => {
+  await sms(`Rs.20.00 debited from A/c XX1234 on ${dmy(D(6))} 09:00 -PNB`, D(6));
+  await sms(`Rs.20.00 debited from A/c XX1234 on ${dmy(D(6))} 17:00 -PNB`, D(6));
+  const r = await upload([row({ date: D(6), amount: 2000, narration: 'TEA', balance: 9000 }), row({ date: D(6), amount: 2000, narration: 'TEA', balance: 7000 })]);
+  assert.deepEqual([r.joined, r.added], [2, 0]);
+  assert.equal((await sum()).now.spent, 4000);
+});
+test('an unclear match is asked about, held out of the total, and both answers work', async () => {
+  for (const same of [true, false]) {
+    await s.ok('POST', '/api/erase', { password: process.env.APP_PASSWORD });
+    await sms(`Rs.300.00 debited from A/c XX1234 on ${dmy(D(5))} 10:15 to RAMESH KUMAR -PNB`, D(5));
+    const r = await upload([row({ date: D(5), amount: 30000, payee: 'SUNITA DEVI', narration: 'IMPS SUNITA DEVI' })]);
+    assert.equal(r.asked, 1);
+    assert.equal((await sum()).now.spent, 30000);
+    const t = await s.ok('GET', '/api/todo');
+    await s.ok('POST', `/api/asks/${t.asks[0].id}`, { same_as: same ? t.asks[0].others[0].id : null });
+    assert.equal((await sum()).now.spent, same ? 30000 : 60000);
+  }
+});
+test('a wrong join can be split', async () => {
+  await sms(`Rs.75.00 debited from A/c XX1234 on ${dmy(D(5))} 10:15 -PNB`, D(5));
+  await upload([row({ date: D(5), amount: 7500, narration: 'SHOP' })]);
+  const [e] = await list(); const full = await s.ok('GET', `/api/entries/${e.id}`);
+  assert.equal(full.facts.length, 2);
+  await s.ok('POST', `/api/facts/${full.facts[1].id}/split`);
+  assert.equal((await sum()).now.spent, 15000);
+});
+test('a removed payment stays removed when its statement comes', async () => {
+  await sms(pnb({ amt: '40.00', d: D(5), ref: '600000000031' }), D(5));
+  await s.ok('DELETE', `/api/entries/${(await list())[0].id}`);
+  await upload([row({ date: D(5), amount: 4000, ref: '600000000031' })]);
+  assert.equal((await list()).length, 0);
+});
+test('each bank account gets its own place, and any can be switched off', async () => {
+  await sms(pnb({ amt: '100.00', d: D(5), ref: '600000000041' }), D(5));
+  await sms(pnb({ amt: '900.00', d: D(5), ref: '600000000042', acc: '9876' }), D(5));
+  await sms(`ICICI Bank Acct XX555 debited for Rs 50.00 on ${dmy(D(5))}; ZOMATO credited. UPI:600000000043.`, D(5));
+  const { accounts } = await s.ok('GET', '/api/base');
+  assert.deepEqual(accounts.map((a) => `${a.bank} ${a.last4}`).sort(), ['ICICI 555', 'PNB 1234', 'PNB 9876']);
+  assert.equal((await sum()).now.spent, 105000);
+  const dad = accounts.find((a) => a.last4 === '9876');
+  await s.ok('PATCH', `/api/accounts/${dad.id}`, { owner: 'father' });
+  assert.equal((await sum(`&off=${dad.id}`)).now.spent, 15000);
+  assert.equal((await list(`&off=${dad.id}`)).length, 2);
+});
+test('money moved between two of the accounts is neither spending nor earning', async () => {
+  await sms(pnb({ amt: '2000.00', d: D(5), ref: '600000000051' }), D(5));
+  await sms(pnbIn({ amt: '2000.00', d: D(5), ref: '600000000051', acc: '7777', from: 'SELF TRANSFER' }), D(5));
+  let x = await sum(); assert.deepEqual([x.now.spent, x.now.earned], [0, 0]);
+  const { accounts } = await s.ok('GET', '/api/base'); const a = accounts.find((y) => y.last4 === '7777');
+  // Father to son: with the father's account off, the money really did arrive from outside.
+  x = await sum(`&off=${accounts.find((y) => y.last4 === '1234').id}`); assert.equal(x.now.earned, 200000);
+  // Both marked as the same person's: never counted, whichever is switched off.
+  for (const y of accounts) await s.ok('PATCH', `/api/accounts/${y.id}`, { owner: 'me' });
+  x = await sum(`&off=${a.id}`); assert.equal(x.now.spent, 0);
+});
+test('a refund lowers spending in its category and is not earning', async () => {
+  await sms(pnb({ amt: '1000.00', d: D(5), ref: '600000000061', to: 'to MYNTRA ' }), D(5));
+  await sms(`Refund of Rs.400.00 from MYNTRA has been credited to your A/c XX1234 on ${dmy(D(6))}. UPI Ref 600000000062 -PNB`, D(6));
+  const x = await sum();
+  assert.deepEqual([x.now.spent, x.now.earned, x.now.back], [60000, 0, 40000]);
+});
+test('a failed payment that bounces straight back cancels itself', async () => {
+  await sms(pnb({ amt: '700.00', d: D(5), ref: '600000000071', to: 'to ZOMATO ' }), D(5));
+  await sms(`Rs 700.00 debited from A/c XX1234 on ${dmy(D(5))} has been reversed. UPI Ref 600000000071 -PNB`, D(5));
+  const x = await sum(); assert.deepEqual([x.now.spent, x.now.earned], [0, 0]);
+});
+test('dragging money in onto an expense cancels equal amounts to zero and leaves the rest', async () => {
+  await sms(pnbIn({ amt: '5000.00', d: D(5), ref: '600000000081', from: 'ROHIT SINGH' }), D(5));
+  await sms(pnb({ amt: '5000.00', d: D(5), ref: '600000000082', to: 'to MANISH GUPTA ' }), D(5));
+  await sms(pnb({ amt: '800.00', d: D(5), ref: '600000000083', to: 'to KIRAN ' }), D(5));
+  await sms(pnbIn({ amt: '1000.00', d: D(5), ref: '600000000084', from: 'DEEPAK' }), D(5));
+  const l = await list(); const by = (n) => l.find((e) => e.label?.startsWith(n)).id;
+  const o = await s.ok('POST', '/api/offsets', { in_id: by('Rohit'), out_id: by('Manish') });
+  assert.equal(o.amount, 500000);
+  let x = await sum(); assert.deepEqual([x.now.spent, x.now.earned], [80000, 100000]);
+  await s.ok('POST', '/api/offsets', { in_id: by('Deepak'), out_id: by('Kiran') });
+  x = await sum(); assert.deepEqual([x.now.spent, x.now.earned], [0, 20000]);
+  await s.ok('DELETE', `/api/offsets/${o.id}`);
+  x = await sum(); assert.deepEqual([x.now.spent, x.now.earned], [500000, 520000]);
+  assert.equal((await s.call('POST', '/api/offsets', { in_id: by('Manish'), out_id: by('Rohit') })).status, 400);
+});
+test('labels are remembered for the same person, past and future', async () => {
+  await sms(pnb({ amt: '100.00', d: D(4), ref: '600000000091', to: 'to RAKESH YADAV ' }), D(4));
+  await sms(pnb({ amt: '120.00', d: D(5), ref: '600000000092', to: 'to RAKESH YADAV ' }), D(5));
+  const [e] = await list();
+  const r = await s.ok('PATCH', `/api/entries/${e.id}`, { label: 'Milk', category_id: 'groceries', remember: true });
+  assert.equal(r.also, 1);
+  await sms(pnb({ amt: '130.00', d: D(6), ref: '600000000093', to: 'to RAKESH YADAV ' }), D(6));
+  assert.deepEqual((await list()).map((x) => [x.label, x.category_id]), Array(3).fill(['Milk', 'groceries']));
+});
+test('an investment account sends its money to Investments; saved = earned - spent - invested', async () => {
+  await sms(`Your A/c XX1234 is credited with INR 50,000.00 on ${dmy(D(1))} by NEFT from ACME LTD Ref PUNBN52026120112345 SALARY -PNB`, D(1));
+  await sms(pnb({ amt: '10000.00', d: D(2), ref: '600000000101', to: 'to LANDLORD RENT ' }), D(2));
+  await sms(pnb({ amt: '5000.00', d: D(3), ref: '600000000102', acc: '4444' }), D(3));
+  const { accounts } = await s.ok('GET', '/api/base');
+  await s.ok('PATCH', `/api/accounts/${accounts.find((a) => a.last4 === '4444').id}`, { is_invest: true });
+  const x = await sum();
+  assert.deepEqual([x.now.earned, x.now.spent, x.now.flat, x.now.invested, x.now.saved], [5000000, 1000000, 1000000, 500000, 3500000]);
+});
+test('a due leaves spending, and clearing it with the returned money leaves earning too', async () => {
+  await sms(pnb({ amt: '2000.00', d: D(3), ref: '600000000111', to: 'to AMAN VERMA ' }), D(3));
+  const [e] = await list();
+  await s.ok('POST', '/api/dues', { person: 'Aman Verma', entry_id: e.id, due_on: addDays(D(3), 10) });
+  assert.equal((await sum()).now.spent, 0);
+  await sms(pnbIn({ amt: '2000.00', d: D(9), ref: '600000000112', from: 'AMAN VERMA' }), D(9));
+  let { dues } = await s.ok('GET', '/api/dues');
+  assert.equal(dues[0].left, 200000); assert.equal(dues[0].match.amount, 200000);
+  await s.ok('POST', `/api/dues/${dues[0].id}/clear`, { entry_id: dues[0].match.id });
+  const x = await sum(); assert.deepEqual([x.now.spent, x.now.earned], [0, 0]);
+  ({ dues } = await s.ok('GET', '/api/dues')); assert.equal(dues[0].status, 'cleared');
+  await s.ok('DELETE', `/api/dues/${dues[0].id}`);
+  const y = await sum(); assert.deepEqual([y.now.spent, y.now.earned], [200000, 200000]);
+});
+test('part of a payment can be due, and part of a due can be paid', async () => {
+  await sms(pnb({ amt: '1000.00', d: D(3), ref: '600000000121', to: 'to PIZZA HUT ' }), D(3));
+  const [e] = await list();
+  const { id } = await s.ok('POST', '/api/dues', { person: 'Neha', entry_id: e.id, amount: 60000 });
+  assert.equal((await sum()).now.spent, 40000);
+  assert.equal((await s.call('POST', '/api/dues', { person: 'Ravi', entry_id: e.id, amount: 50000 })).status, 400);
+  assert.equal((await s.ok('POST', `/api/dues/${id}/clear`, { amount: 20000 })).left, 40000);
+});
+test('the Spotify split ticks people off by name and leaves only your own share as spending', async () => {
+  await sms(pnb({ amt: '180.00', d: D(2), ref: '600000000131', to: 'to SPOTIFY INDIA ' }), D(2));
+  await sms(pnbIn({ amt: '30.00', d: D(4), ref: '600000000132', from: 'RAHUL SHARMA' }), D(4));
+  const names = ['Rahul', 'Sneha', 'Vikas', 'Aditya', 'Pooja'];
+  await s.ok('POST', '/api/splits', { name: 'Spotify', start_month: M, members: names.map((name) => ({ name, share: 3000 })) });
+  await sms(pnbIn({ amt: '30.00', d: D(5), ref: '600000000133', from: 'SNEHA PATEL' }), D(5));
+  await sms(pnbIn({ amt: '45.00', d: D(5), ref: '600000000134', from: 'VIKAS RAO' }), D(5)); // not his share
+  await matchSplits(s.db, null);
+  let [sp] = (await s.ok('GET', '/api/dues')).splits;
+  assert.deepEqual(sp.members.filter((m) => m.paid[M]).map((m) => m.name), ['Rahul', 'Sneha']);
+  assert.equal((await sum()).now.spent, 12000);
+  // Aditya pays from an account with only a phone number: matched by hand once, then by itself.
+  await sms(pnbIn({ amt: '30.00', d: D(6), ref: '600000000135', from: '9000000001@ybl' }), D(6));
+  const e = (await list('&direction=in')).find((x) => x.vpa); const adi = sp.members.find((m) => m.name === 'Aditya');
+  await s.ok('POST', `/api/members/${adi.id}/paid`, { month: M, entry_id: e.id });
+  await sms(pnbIn({ amt: '30.00', d: D(8), ref: '600000000136', from: '9000000001@ybl' }), D(8)); await matchSplits(s.db, null);
+  [sp] = await listSplits(s.db);
+  assert.ok(sp.members.find((m) => m.name === 'Aditya').paid[addMonths(M, 1)]);
+  // A wrong tick can be undone and doesn't come back.
+  const rahul = sp.members[0]; await s.ok('DELETE', `/api/members/${rahul.id}/paid/${M}`); await matchSplits(s.db, null);
+  assert.equal((await listSplits(s.db))[0].members[0].paid[M], undefined);
+});
+test('reminders: 3 days before a due date, month end for a split, and never twice', async () => {
+  await s.ok('POST', '/api/dues', { person: 'Aman', amount: 50000, given_on: '2027-01-02', due_on: '2027-01-20' });
+  await s.ok('POST', '/api/splits', { name: 'Spotify', start_month: M, members: [{ name: 'Rahul', share: 3000 }] });
+  const keys = async (d) => (await remindersFor(s.db, d)).map((r) => r.key.split(':')[0] + (r.key.endsWith('before') ? '-before' : ''));
+  assert.deepEqual(await keys('2027-01-16'), []);
+  assert.deepEqual(await keys('2027-01-17'), ['due-before']);
+  assert.deepEqual(await keys('2027-01-20'), ['due']);
+  assert.deepEqual(await keys('2027-01-31'), ['split']);
+  assert.deepEqual((await keys('2027-02-01')).sort(), ['dues-month', 'split']);
+  await s.db.query("insert into push_devices (endpoint, keys) values ('https://web.push.apple.com/x', '{}'::jsonb) on conflict do nothing");
+  const got = []; const send = async (d, body) => got.push(JSON.parse(body).title);
+  assert.equal(await dailyReminders(s.db, '2027-01-17', send), 1);
+  assert.equal(await dailyReminders(s.db, '2027-01-18', send), 0);
+  assert.deepEqual(got, ['Aman owes you ₹500']);
+});
+test('finishing a month clears stored texts and keeps the numbers and duplicate check', async () => {
+  await upload([row({ date: D(5), amount: 25000, ref: '600000000141', narration: 'UPI/DR/600000000141/SWIGGY' })]);
+  await sms('Dear customer your account has been debited, please check your PNB passbook', today);
+  assert.equal((await s.ok('GET', '/api/todo')).unread.length, 1);
+  assert.equal((await s.ok('POST', `/api/months/${M}/close`)).cleared, 1);
+  assert.equal((await s.ok('POST', `/api/months/${today.slice(0, 7)}/close`)).cleared, 1);
+  assert.equal((await s.db.query('select count(*)::int as n from facts where narration is not null'))[0].n, 0);
+  assert.equal((await sms(pnb({ amt: '250.00', d: D(5), ref: '600000000141' }), D(5))).result, 'joined');
+  assert.equal((await sum()).now.spent, 25000);
+});
+test('old months come in from a statement and land in the right month', async () => {
+  const jul = `${addMonths(M, -5)}-14`;
+  await upload([row({ date: jul, amount: 11100, narration: 'OLD' }), row({ date: D(5), amount: 22200, narration: 'NEW' })]);
+  const x = await sum();
+  assert.equal(x.now.spent, 22200); assert.equal(x.months.find((m) => m.month === addMonths(M, -5)).spent, 11100);
+});
+test('OTPs and personal messages leave nothing behind', async () => {
+  for (const m of ['482913 is your OTP for Rs 500 on A/c XX1234 -PNB', 'bhai Rs. 500 credited kar diye']) assert.equal((await sms(m, today)).result, 'ignored');
+  for (const t of ['entries', 'facts', 'unread', 'accounts']) assert.equal((await s.db.query(`select count(*)::int as n from ${t}`))[0].n, 0, t);
+});
+test('deleting an upload takes back only what it alone added', async () => {
+  await sms(pnb({ amt: '60.00', d: D(5), ref: '600000000151' }), D(5));
+  const r = await upload([row({ date: D(5), amount: 6000, ref: '600000000151' }), row({ date: D(6), amount: 7000 })]);
+  assert.equal((await s.ok('DELETE', `/api/imports/${r.importId}`)).removed, 1);
+  assert.equal((await sum()).now.spent, 6000);
+});
+
+test('the phone key can add but never read, and everything else needs the password', async () => {
+  const { key } = await s.ok('POST', '/api/phone-keys', { name: 'iPhone' });
+  s.signOut();
+  const auth = { authorization: `Bearer ${key}` };
+  const m = pnb({ amt: '10.00', d: today, ref: '600000000161' });
+  assert.deepEqual((await s.call('POST', '/api/sms', { message: m, sender: 'VM-PNBSMS-S' }, auth)).data, { ok: true });
+  assert.equal((await s.call('POST', '/api/sms', m, { ...auth, 'content-type': 'text/plain' })).status, 200);
+  assert.equal((await s.call('POST', '/api/sms', { message: 'Rupee Trail test' }, auth)).data.note, 'Connected');
+  for (const h of [{}, { authorization: 'Bearer rt_wrong' }, { authorization: `Bearer rt_${'a'.repeat(43)}` }]) assert.equal((await s.call('POST', '/api/sms', { message: m }, h)).status, 401);
+  for (const p of ['/api/summary', '/api/entries', '/api/base', '/api/export.csv', '/api/phone-keys', '/api/dues']) assert.equal((await s.call('GET', p, undefined, auth)).status, 401, p);
+  await s.signIn();
+  assert.equal((await s.call('POST', '/api/months/2026-12/close', {}, { 'x-rupee-trail': '' })).status, 403);
+  assert.equal((await s.ok('GET', `/api/entries?day=${today}`)).length, 1);
+  const stored = JSON.stringify(await s.db.query('select * from phone_keys')); assert.ok(!stored.includes(key));
+});
+test('wrong passwords are limited', async () => {
+  s.signOut();
+  const tries = []; for (let i = 0; i < 8; i++) tries.push((await s.call('POST', '/api/login', { password: `wrong ${i}` })).status);
+  assert.deepEqual(tries, [401, 401, 401, 401, 401, 401, 429, 429]);
+  await s.db.query('delete from login_tries'); await s.signIn();
+});
+test('a spreadsheet export cannot run a label as a formula', async () => {
+  await s.ok('POST', '/api/entries', { direction: 'out', amount: 100, label: '=1+1', date: D(5) });
+  assert.match(await s.ok('GET', '/api/export.csv'), /'=1\+1/);
+});
