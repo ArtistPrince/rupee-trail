@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from 'react';
+import { useDeferredValue, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { rupees } from '../shared/money.js';
 import { dayName, addMonths } from '../shared/dates.js';
+import { findPayments } from '../shared/find.js';
 import { useApp, useLoad, useAction, api, Seg, Loading, BankFilter, Top, offQuery, Icon } from './lib.jsx';
 import { MonthPick } from './Home.jsx';
 
@@ -56,8 +57,10 @@ export function Match({ query }) {
   const { base, off, month, setMonth, say } = useApp(), [run, busy] = useAction();
   const { data: now, error } = useLoad(`/entries?month=${month}${offQuery(off)}`), { data: old } = useLoad(`/entries?month=${addMonths(month, -1)}${offQuery(off)}`);
   const [held, setHeld] = useState(query.get('in')), [show, setShow] = useState('pay'), [boom, setBoom] = useState(null), want = query.get('out');
+  // A search looks at every month, because money can come back long after it was spent.
+  const [text, setText] = useState(''), find = useDeferredValue(text.trim()), { data: all, error: lost } = useLoad(find ? `/entries?direction=out${offQuery(off)}` : null);
   const list = [...(now || []), ...(old || [])], usable = (e) => e.remaining > 0 && e.bucket !== 'none';
-  const ins = list.filter((e) => e.direction === 'in' && usable(e) && !e.due_from && !e.split_of), outs = list.filter((e) => e.direction === 'out' && usable(e));
+  const ins = list.filter((e) => e.direction === 'in' && usable(e) && !e.due_from && !e.split_of), outs = (find ? all || [] : list).filter((e) => e.direction === 'out' && usable(e));
   const join = async (inn, to) => {
     if (busy) return;
     if (to.startsWith('cat:')) { const c = base.categories.find((x) => x.id === to.slice(4)); if (await run(() => api('PATCH', `/entries/${inn.id}`, { category_id: c.id }))) { say(['flat', 'normal', 'extra', 'invest'].includes(c.grp) ? `Taken out of Earnings. It lowers ${c.name} instead.` : `Moved to ${c.name}.`); setHeld(null); } return; }
@@ -70,7 +73,7 @@ export function Match({ query }) {
   const { drag, start, float } = useDrag(join);
   const inn = drag || ins.find((e) => e.id === held);
   // Closest amounts first once something is picked up, then closest dates.
-  const sorted = [...outs].sort((a, b) => (b.id === want) - (a.id === want) || (inn && !drag ? (b.remaining === inn.remaining) - (a.remaining === inn.remaining) : 0) || (a.date < b.date ? 1 : -1));
+  const sorted = find ? findPayments(outs, find, base.categories) : [...outs].sort((a, b) => (b.id === want) - (a.id === want) || (inn && !drag ? (b.remaining === inn.remaining) - (a.remaining === inn.remaining) : 0) || (a.date < b.date ? 1 : -1));
   return <div className="main">
     <Top title="Cancel out" back="/payments" sub="For money you received and passed on, or a friend's share." />
     <BankFilter />
@@ -79,9 +82,10 @@ export function Match({ query }) {
       <div className="stickytop"><div className="day" style={{ paddingBottom: 2 }}><span className="in">Money in</span><span className="soft small">{held ? 'Now tap what it cancels' : 'Drag one down, or tap it'}</span></div>
         {ins.length ? <div className="tray">{ins.map((e) => <button key={e.id} className={`coin ${drag?.id === e.id ? 'lifted' : ''}`} aria-pressed={held === e.id} onPointerDown={(x) => start(x, e)} onClick={() => setHeld(held === e.id ? null : e.id)} onContextMenu={(x) => x.preventDefault()}><Coin e={e} /></button>)}</div> : <p className="note" style={{ margin: '8px 0 14px' }}>No money in is left to match in these two months.</p>}</div>
       <Seg label="Match with" value={show} set={setShow} options={[['pay', 'An expense'], ['cat', 'A category']]} />
-      {show === 'pay' ? (sorted.length ? <section className="rows">{sorted.map((e) => { const c = base.categories.find((x) => x.id === e.category_id), left = inn ? e.remaining - inn.remaining : null; return <button key={e.id} data-drop={e.id} className="row target" style={{ '--c': `var(--${c?.grp || 'unsorted'})` }} onClick={() => (held ? join(ins.find((x) => x.id === held), e.id) : say('Choose the money in first, then tap the expense.'))}><div className="badge">{c?.icon || '❔'}</div><div style={{ minWidth: 0 }}><b>{e.label || e.vpa || 'No name'}</b><small>{dayName(e.date)}{inn && <span className={left === 0 ? 'zero' : ''}>{left === 0 ? 'Cancels to ₹0' : left > 0 ? `Leaves ${rupees(left)}` : `Leaves ${rupees(-left)} in`}</span>}</small></div><div className="amt num out">−{rupees(e.remaining)}</div></button>; })}</section> : <div className="card empty"><span>No expenses are left to match in these two months.</span></div>)
+      {show === 'pay' && <label className="field" style={{ margin: '12px 0' }}><span className="sr">Search expenses</span><input className="input" type="search" placeholder="Search name, category or amount" value={text} onChange={(e) => setText(e.target.value)} /></label>}
+      {show === 'pay' ? (find && !all ? <Loading error={lost} /> : sorted.length ? <section className="rows">{sorted.slice(0, 200).map((e) => { const c = base.categories.find((x) => x.id === e.category_id), left = inn ? e.remaining - inn.remaining : null; return <button key={e.id} data-drop={e.id} className="row target" style={{ '--c': `var(--${c?.grp || 'unsorted'})` }} onClick={() => (held ? join(ins.find((x) => x.id === held), e.id) : say('Choose the money in first, then tap the expense.'))}><div className="badge">{c?.icon || '❔'}</div><div style={{ minWidth: 0 }}><b>{e.label || e.vpa || 'No name'}</b><small><span>{dayName(e.date)}{e.date.slice(0, 4) === base.today.slice(0, 4) ? '' : ` ${e.date.slice(0, 4)}`}</span>{find && c && <span>{c.name}</span>}{inn && <span className={left === 0 ? 'zero' : ''}>{left === 0 ? 'Cancels to ₹0' : left > 0 ? `Leaves ${rupees(left)}` : `Leaves ${rupees(-left)} in`}</span>}</small></div><div className="amt num out">−{rupees(e.remaining)}</div></button>; })}</section> : <div className="card empty">{find ? <><b>Nothing matches that</b><span>Try a shorter word, or the amount.</span></> : <span>No expenses are left to match in these two months.</span>}</div>)
         : <div className="form">{['flat', 'normal', 'extra'].map((g) => <div key={g}><h3 style={{ marginBottom: 8 }}>{base.groups.find((x) => x.id === g).name}</h3><div className="catdrop">{base.categories.filter((c) => c.grp === g && !c.hidden).map((c) => <button key={c.id} data-drop={`cat:${c.id}`} className="catbtn" style={{ '--c': `var(--${g})` }} onClick={() => (held ? join(ins.find((x) => x.id === held), `cat:${c.id}`) : say('Choose the money in first, then tap a category.'))}><span>{c.icon}</span>{c.name}</button>)}</div></div>)}</div>}
-      <p className="soft small"><Icon name="swap" /> Shows this month and the one before. To undo later, open either payment.</p>
+      <p className="soft small"><Icon name="swap" /> {find && show === 'pay' ? `Searching expenses from every month${sorted.length > 200 ? ', first 200 shown' : ''}.` : 'Shows this month and the one before.'} To undo later, open either payment.</p>
     </>}
     {float((e) => <div className="coin"><Coin e={e} /></div>)}
     {boom && <div className="boom" aria-hidden="true"><div><div className="sums"><span style={{ color: '#7fe3ae' }}>+{rupees(boom.a)}</span><span style={{ color: '#ff9d95' }}>−{rupees(boom.b)}</span></div><div className="res">{boom.left === 0 ? '₹0' : rupees(-boom.left, { sign: true })}</div></div></div>}
