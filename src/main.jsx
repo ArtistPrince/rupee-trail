@@ -47,13 +47,13 @@ function SignIn({ done, old }) {
     try { await api('POST', fresh ? '/signup' : '/login', { email: f.email, password: f.password, ...(fresh && old && mine ? { old: f.before } : {}) }); done(); } catch (x) { setErr(x.message); } finally { setBusy(false); }
   };
   return <form onSubmit={send}><img src="/icon-192.png" alt="" /><h1>My Expense Diary</h1><p className="soft">{fresh ? 'Create an account. Your payments are kept apart from everyone else’s.' : 'Your spending, month by month.'}</p>
-    <Seg label="Sign in or create an account" value={fresh ? 'new' : 'in'} set={(v) => turn(v === 'new')} options={[['in', 'Sign in'], ['new', 'New account']]} />
+    <Seg label="Sign in or sign up" value={fresh ? 'new' : 'in'} set={(v) => turn(v === 'new')} options={[['in', 'Sign in'], ['new', 'Sign up']]} />
     <label className="field"><span>Email</span><input className="input" type="email" name="email" autoComplete="username" inputMode="email" autoCapitalize="none" spellCheck={false} maxLength={254} value={f.email} onChange={put('email')} required /></label>
     <label className="field"><span>{fresh ? 'Choose a password, at least 10 characters' : 'Password'}</span><input key={fresh ? 'new' : 'in'} className="input" type="password" name="password" autoComplete={fresh ? 'new-password' : 'current-password'} minLength={fresh ? 10 : undefined} maxLength={200} value={f.password} onChange={put('password')} required /></label>
     {fresh && old && <Switch on={mine} set={setMine}>Bring in the payments already in this app</Switch>}
     {fresh && old && mine && <label className="field"><span>The app password you used until now</span><input className="input" type="password" autoComplete="off" maxLength={200} value={f.before} onChange={put('before')} required /></label>}
     {err && <p className="err" role="alert">{err}</p>}
-    <button className="btn go wide" disabled={busy}>{busy ? 'One moment' : fresh ? 'Create account' : 'Sign in'}</button></form>;
+    <button className="btn go wide" disabled={busy}>{busy ? 'One moment' : fresh ? 'Sign up' : 'Sign in'}</button></form>;
 }
 
 const NAV = [['/', 'home', 'Home', 'var(--flat)'], ['/payments', 'list', 'Payments', 'var(--extra)'], ['/calendar', 'calendar', 'Calendar', 'var(--in-fill)'], ['/banks', 'bank', 'Banks', 'var(--normal)'], ['/dues', 'due', 'Dues', 'var(--due-fill)']];
