@@ -18,11 +18,12 @@ export async function listDues(db) {
   const since = open.map((d) => d.given_on).sort()[0];
   const incoming = since ? await db.query(`select e.id, e.date, e.amount, e.label, e.payee, e.vpa from entries e where e.direction = 'in' and e.status = 'ok' and e.date >= $1
     and not exists (select 1 from due_payments p where p.entry_id = e.id) and not exists (select 1 from offsets o where o.in_id = e.id) and not exists (select 1 from split_payments s where s.entry_id = e.id) order by e.date desc limit 300`, [since]) : [];
+  const no = new Set(incoming.length ? (await db.query('select person, entry_id from due_skips')).map((x) => `${x.entry_id} ${x.person}`) : []);
   const total = new Map(), first = new Map();
   for (const d of open) { const k = personKey(d.person); total.set(k, (total.get(k) || 0) + Number(d.amount) - Number(d.paid)); if (!first.has(k) || d.given_on < first.get(k)) first.set(k, d.given_on); }
   return dues.map((d) => {
     const left = Number(d.amount) - Number(d.paid), k = personKey(d.person);
-    const match = d.status === 'open' ? incoming.find((e) => e.date >= first.get(k) && Number(e.amount) <= total.get(k) && samePerson(d.person, e)) : null;
+    const match = d.status === 'open' ? incoming.find((e) => e.date >= first.get(k) && Number(e.amount) <= total.get(k) && !no.has(`${e.id} ${k}`) && samePerson(d.person, e)) : null;
     return { ...d, amount: Number(d.amount), paid: Number(d.paid), settled: Number(d.settled), left, match: match ? { id: match.id, date: match.date, amount: Number(match.amount), label: match.label || match.payee } : null };
   });
 }
@@ -68,6 +69,13 @@ export async function payDue(db, ids, { entry_id, amount } = {}) {
     }
     return { ok: true, left: left - take, payments };
   });
+}
+/** Stops suggesting this money for this person's dues, or allows it again. */
+export async function skipMatch(db, dueId, entryId, skip) {
+  const [d] = await db.query('select person from dues where id = $1', [dueId]), [e] = await db.query("select id from entries where id = $1 and direction = 'in'", [entryId]);
+  if (!d || !e) throw bad('Choose a due and money that came in.');
+  await db.query(skip ? 'insert into due_skips (person, entry_id) values ($1,$2) on conflict do nothing' : 'delete from due_skips where person = $1 and entry_id = $2', [personKey(d.person), e.id]);
+  return { ok: true };
 }
 /** Takes back exactly these payments, and leaves any earlier ones. */
 export async function undoPay(db, payments) {

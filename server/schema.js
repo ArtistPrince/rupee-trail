@@ -67,4 +67,6 @@ export const STEPS = [
     due_payment_id uuid references due_payments(id) on delete cascade, amount bigint not null check (amount > 0), paid_on text not null, created_at timestamptz not null default now());
   create index owe_payments_owe on owe_payments (owe_id);
   `,
+  // Money in that is not for this person's dues, so it is never suggested for them again. `person` is the name as personKey writes it.
+  `create table due_skips (person text not null, entry_id uuid not null references entries(id) on delete cascade, primary key (person, entry_id));`,
 ];

@@ -380,3 +380,17 @@ test('what you owe a friend is settled against what they owe you, and undoing ei
   assert.deepEqual((await remindersFor(s.db, '2027-01-17')).map((n) => n.title), ['You owe Neha K ₹110']);
   await s.ok('POST', '/api/erase', { password: process.env.APP_PASSWORD }); assert.deepEqual((await s.ok('GET', '/api/dues')).owes, []);
 });
+
+test('a suggested payment can be turned down for one person, and the next one is suggested', async () => {
+  const a = (await s.ok('POST', '/api/dues', { person: 'Karan', amount: 70000, given_on: D(1) })).id, match = async () => (await s.ok('GET', '/api/dues')).dues.find((d) => d.id === a).match;
+  await sms(pnbIn({ amt: '100.00', d: D(4), ref: '600000000601', from: 'KARAN' }), D(4)); await sms(pnbIn({ amt: '200.00', d: D(5), ref: '600000000602', from: 'KARAN' }), D(5));
+  const one = await match(); assert.equal(one.amount, 20000);
+  await s.ok('POST', `/api/dues/${a}/skip`, { entry_id: one.id }); await s.ok('POST', `/api/dues/${a}/skip`, { entry_id: one.id });
+  const two = await match(); assert.equal(two.amount, 10000);
+  await s.ok('POST', `/api/dues/${a}/skip`, { entry_id: two.id }); assert.equal(await match(), null);
+  await s.ok('POST', '/api/dues', { person: ' karan', amount: 50000, given_on: D(2) }); assert.equal(await match(), null, 'stays turned down for the same person');
+  await s.ok('POST', `/api/dues/${a}/skip`, { entry_id: one.id, skip: false }); assert.equal((await match()).id, one.id);
+  // It can still be chosen by hand, and turning it down changes no totals.
+  assert.equal((await s.ok('POST', `/api/dues/${a}/clear`, { entry_id: two.id })).left, 60000);
+  assert.equal((await s.call('POST', `/api/dues/${a}/skip`, { entry_id: a })).status, 400);
+});

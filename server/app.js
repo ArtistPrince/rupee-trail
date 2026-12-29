@@ -4,7 +4,7 @@ import { insertMany, spaceOf } from './db.js';
 import { login, logout, signUp, signedIn, forgot, reset, checkPassword, changePassword, newPhoneKey, phoneKey, sha } from './auth.js';
 import { takeMessage, takeStatement, answerAsk, splitFact, addByHand } from './ingest.js';
 import { summary, stats, toDoCounts, withCounted } from './summary.js';
-import { listDues, addDue, payDue, undoPay, reopenDue, listSplits, saveSplit, matchSplits, markSplit, unmarkSplit, remindersFor } from './dues.js';
+import { listDues, addDue, payDue, skipMatch, undoPay, reopenDue, listSplits, saveSplit, matchSplits, markSplit, unmarkSplit, remindersFor } from './dues.js';
 import { balances } from './balance.js';
 import { listOwes, addOwe, payOwe, settle, undoOwe, reopenOwe, dropOwe } from './owes.js';
 import { publicKey, push, dailyReminders, goodEndpoint } from './push.js';
@@ -275,6 +275,7 @@ export function createApp(getDb, { send } = {}) {
   post('/dues/:id/clear', (db, req) => payDue(db, id(req.params.id), { entry_id: req.body?.entry_id ? id(req.body.entry_id) : null, amount: req.body?.amount ? paise(req.body.amount) : null }));
   const few = (l) => { if (!Array.isArray(l) || !l.length || l.length > 200) throw bad('Choose a due.'); return l.map(id); };
   post('/dues/clear', (db, req) => payDue(db, few(req.body?.ids), { entry_id: req.body?.entry_id ? id(req.body.entry_id) : null, amount: req.body?.amount ? paise(req.body.amount) : null }));
+  post('/dues/:id/skip', (db, req) => skipMatch(db, id(req.params.id), id(req.body?.entry_id), req.body?.skip !== false));
   post('/dues/undo', (db, req) => undoPay(db, few(req.body?.payments)));
   // Money you have to pay a friend, and setting it against what they owe you.
   post('/owes', (db, req) => { const b = req.body || {}; return addOwe(db, { person: need(b.person, "the person's name", 60), amount: paise(b.amount), given_on: b.given_on ? date(b.given_on) : null, due_on: b.due_on ? date(b.due_on) : null, note: text(b.note, 200) }); });
