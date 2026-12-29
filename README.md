@@ -1,6 +1,6 @@
 # My Expense Diary
 
-A private expense tracker for one person. It reads bank messages from an iPhone and PDF or Excel statements, counts each payment once, and shows each month by category and by bank.
+A private expense tracker. Each person makes an account and sees only their own payments. It reads bank messages from an iPhone and PDF or Excel statements, counts each payment once, and shows each month by category and by bank.
 
 The setup guide (PDF) has every step in order. This page is the short version.
 
@@ -8,18 +8,25 @@ The setup guide (PDF) has every step in order. This page is the short version.
 
 1. Make a free Postgres database at Neon and copy its connection string.
 2. Upload this folder, or its zip, at vercel.com/drop.
-3. In the Vercel project, add two environment variables, then redeploy:
+3. In the Vercel project, add this environment variable, then redeploy:
 
 | Name | Value |
 |---|---|
 | `DATABASE_URL` | the Neon connection string |
-| `APP_PASSWORD` | the password you will sign in with, at least 12 characters |
 
-The tables are made by themselves the first time the app opens.
+The tables are made by themselves the first time the app opens. Then choose New account and sign up with an email and a password.
+
+## Accounts
+
+- Anyone who has the address can make an account. Each account has its own set of tables, a separate Postgres schema, and a phone key that fills only that account.
+- Emails are not checked, and there is no "forgot password" yet, because the app sends no email. Keep your password somewhere safe.
+- Only a salted scrypt hash of each password is stored. Whoever runs the app can open its database.
+
+**Coming from a version with one password?** Keep `APP_PASSWORD` in Vercel until you have done this: choose New account, turn on "Bring in the payments already in this app", and enter that old password once. Everything you had moves to your account, and the iPhone key keeps working. After that, `APP_PASSWORD` can be removed.
 
 ## Replace a version that is already online
 
-Download the spreadsheet from Settings first, as a safety copy. Then unzip the new version and drop the folder onto the same project in the Vercel dashboard. Payments, labels, the password and the iPhone key stay, because they are in the database and in the project's settings. Dropping it at vercel.com/drop would make a second project instead.
+Download the spreadsheet from Settings first, as a safety copy. Then unzip the new version and drop the folder onto the same project in the Vercel dashboard. Payments, labels, accounts and phone keys stay, because they are in the database. Dropping it at vercel.com/drop would make a second project instead.
 
 ## Themes
 
@@ -34,9 +41,9 @@ npm install
 npm run demo
 ```
 
-Open http://localhost:4310 and sign in with `demo-password`.
+Open http://localhost:4310 and sign in as `demo@example.com` with `demo-password`.
 
-To use your own database from your computer, put the two values above in a file called `.env`, then run `npm run build` and `npm start`. Never share that file.
+To use your own database from your computer, put the value above in a file called `.env`, then run `npm run build` and `npm start`. Never share that file.
 
 ## Where things are
 

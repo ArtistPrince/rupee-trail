@@ -30,7 +30,7 @@ export function Upload() {
         <input ref={input} type="file" className="sr" multiple accept=".pdf,.xls,.xlsx,.csv,.txt,application/pdf,text/csv,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" onChange={(e) => { take(e.target.files); e.target.value = ''; }} /><span className="btn go" aria-hidden="true">Choose files</span>
       </label>
       {jobs.map((j) => <Job key={j.id} j={j} put={(v) => put(j.id, v)} read={(p) => read(j, p)} drop={() => setJobs((l) => l.filter((x) => x.id !== j.id))} />)}
-      <p className="note">Files are opened on this device. The file and its password are never sent or saved. Only the payments inside go to your own database, with long account numbers hidden.</p>
+      <p className="note">Files are opened on this device. The file and its password are never sent or saved. Only the payments inside go to your account, with long account numbers hidden.</p>
     </div><div><Paste /><Past /></div></div>
   </div>;
 }

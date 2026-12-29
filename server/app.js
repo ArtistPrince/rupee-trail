@@ -1,7 +1,7 @@
 import express from 'express';
 import { randomUUID } from 'node:crypto';
-import { insertMany } from './db.js';
-import { login, logout, signedIn, checkPassword, passwordProblem, newPhoneKey, phoneKey, sha } from './auth.js';
+import { insertMany, spaceOf } from './db.js';
+import { login, logout, signUp, signedIn, waitingSpace, checkPassword, changePassword, newPhoneKey, phoneKey, sha } from './auth.js';
 import { takeMessage, takeStatement, answerAsk, splitFact, addByHand } from './ingest.js';
 import { summary, toDoCounts, withCounted } from './summary.js';
 import { listDues, addDue, payDue, reopenDue, listSplits, saveSplit, matchSplits, markSplit, unmarkSplit, remindersFor } from './dues.js';
@@ -34,52 +34,62 @@ export function createApp(getDb) {
   // The iPhone's door. It takes a message in and says nothing about what is stored.
   const phone = express.Router();
   phone.post('/api/sms', express.text({ type: () => true, limit: '20kb' }), wrap(async (req, res) => {
-    const db = await getDb();
-    const key = await phoneKey(db, req);
+    const root = await getDb();
+    const key = await phoneKey(root, req);
     if (!key) throw bad('The key is missing or wrong.', 401);
+    const { db } = key;
     const raw = typeof req.body === 'string' ? req.body : req.body && typeof req.body === 'object' ? JSON.stringify(req.body) : '';
     let msg = raw, sender = null;
     if (/^\s*\{/.test(raw)) { try { const j = JSON.parse(raw); msg = j.message ?? j.text ?? ''; sender = j.sender ?? null; } catch { /* a plain message that starts with a brace */ } }
     if (msg && typeof msg === 'object') msg = Object.values(msg).filter((x) => typeof x === 'string').join(' ');
-    const [{ n }] = await db.query("update phone_keys set last_used_at = now(), received = received + 1 where id = $1 returning received as n", [key.id]);
+    const [{ n }] = await root.query("update diary.phone_keys set last_used_at = now(), received = received + 1 where id = $1 returning received as n", [key.id]);
     if (n > 200000) throw bad('Too many messages.', 429);
     if (/^\s*rupee trail test\s*$/i.test(String(msg))) return { ok: true, note: 'Connected' };
     const r = await takeMessage(db, String(msg).slice(0, 2000), { sender: text(sender, 40) });
-    if (['added', 'joined', 'asked'].includes(r.result)) { await db.query('update phone_keys set saved = saved + 1 where id = $1', [key.id]); await matchSplits(db, addDays(indiaNow().date, -40)); }
+    if (['added', 'joined', 'asked'].includes(r.result)) { await root.query('update diary.phone_keys set saved = saved + 1 where id = $1', [key.id]); await matchSplits(db, addDays(indiaNow().date, -40)); }
     return { ok: true };
   }));
   app.use(phone);
 
   // Vercel calls this once a day. It takes no input and gives nothing away, and each reminder is sent only once.
-  app.get('/api/daily', wrap(async () => { const db = await getDb(); await db.query("delete from unread where created_at < now() - interval '60 days'"); await dailyReminders(db); return { ok: true }; }));
+  app.get('/api/daily', wrap(async () => {
+    const root = await getDb();
+    for (const p of await root.query('select id, space from diary.people')) {
+      // One person's trouble must not stop the next one's reminders.
+      try { const db = await spaceOf(root, p); await db.query("delete from unread where created_at < now() - interval '60 days'"); await dailyReminders(db); } catch (e) { console.error('daily', e.code || e.name); }
+    }
+    return { ok: true };
+  }));
 
   app.use(express.json({ limit: '4mb' }));
   // Browsers can't add this header from another website, so other sites can't act as the signed-in person.
   app.use('/api', (req, res, next) => (req.method === 'GET' || req.headers['x-rupee-trail'] === '1' ? next() : next(bad('Not allowed.', 403))));
 
   app.get('/api/me', wrap(async (req) => {
-    const problem = passwordProblem();
-    if (problem) return { setup: problem };
-    let db; try { db = await getDb(); } catch (e) { return { setup: e.setup ? 'DATABASE_URL is not set' : 'The database could not be reached. Check DATABASE_URL.' }; }
-    return { signedIn: await signedIn(db, req) };
+    let root; try { root = await getDb(); } catch (e) { return { setup: e.setup ? 'DATABASE_URL is not set' : 'The database could not be reached. Check DATABASE_URL.' }; }
+    if (await signedIn(root, req)) return { signedIn: true };
+    return { signedIn: false, old: Boolean(await waitingSpace(root)) };
   }));
-  app.post('/api/login', wrap(async (req, res) => { const p = passwordProblem(); if (p) throw bad(p, 503); await login(await getDb(), req, res); }));
+  app.post('/api/login', wrap(async (req, res) => login(await getDb(), req, res)));
+  app.post('/api/signup', wrap(async (req, res) => signUp(await getDb(), req, res)));
 
   const r = express.Router();
-  r.use(async (req, res, next) => { try { req.db = await getDb(); if (await signedIn(req.db, req)) next(); else next(bad('Sign in first.', 401)); } catch (e) { next(e); } });
+  r.use(async (req, res, next) => { try { const root = await getDb(), person = await signedIn(root, req); if (!person) return next(bad('Sign in first.', 401)); req.db = await spaceOf(root, person); req.email = person.email; next(); } catch (e) { next(e); } });
   const get = (p, fn) => r.get(p, wrap((q, s) => fn(q.db, q, s))), post = (p, fn) => r.post(p, wrap((q, s) => fn(q.db, q, s))), patch = (p, fn) => r.patch(p, wrap((q, s) => fn(q.db, q, s))), del = (p, fn) => r.delete(p, wrap((q, s) => fn(q.db, q, s)));
 
+  // From here on, `db` is the signed-in person's own space.
   post('/logout', (db, req, res) => logout(db, req, res, req.body?.everywhere === true));
+  post('/password', (db, req) => changePassword(db, req));
 
   // ---- Setup data the screens share ----
-  get('/base', async (db) => {
+  get('/base', async (db, req) => {
     const [look, accounts, categories, todo, closed, bal] = await Promise.all([
       db.query("select value from settings where key = 'theme'"),
       db.query('select a.*, (select count(*) from entries e where e.account_id = a.id)::int as payments from accounts a order by created_at'),
       db.query('select * from categories order by sort, name'), toDoCounts(db), db.query('select month from closed_months'),
       db.query(`select distinct on (e.account_id) e.account_id as id, f.balance, f.date from facts f join entries e on e.id = f.entry_id where f.balance is not null and e.account_id is not null order by e.account_id, f.date desc, f.time desc nulls last, f.created_at desc`),
     ]);
-    return { accounts: accounts.map((a) => ({ ...a, balance: bal.find((b) => b.id === a.id) || null })), categories, groups: GROUPS, todo, closed: closed.map((c) => c.month), theme: isTheme(look[0]?.value) ? look[0].value : 'classic', today: indiaNow().date };
+    return { email: req.email, accounts: accounts.map((a) => ({ ...a, balance: bal.find((b) => b.id === a.id) || null })), categories, groups: GROUPS, todo, closed: closed.map((c) => c.month), theme: isTheme(look[0]?.value) ? look[0].value : 'classic', today: indiaNow().date };
   });
   // The look is kept with the payments, so the phone and the laptop always match.
   post('/theme', async (db, req) => {
@@ -284,10 +294,10 @@ export function createApp(getDb) {
   }));
   del('/months/:month/close', async (db, req) => { await db.query('delete from closed_months where month = $1', [month(req.params.month)]); return { ok: true }; });
 
-  // ---- iPhone keys ----
-  get('/phone-keys', (db) => db.query('select id, name, created_at, last_used_at, received, saved from phone_keys order by created_at desc'));
-  post('/phone-keys', async (db, req) => { const key = newPhoneKey(); await db.query('insert into phone_keys (id, key_hash, name) values ($1,$2,$3)', [randomUUID(), sha(key), text(req.body?.name, 40) || 'iPhone']); return { key }; });
-  del('/phone-keys/:id', async (db, req) => { await db.query('delete from phone_keys where id = $1', [id(req.params.id)]); return { ok: true }; });
+  // ---- Phone keys: kept for the whole app, so each query names the person ----
+  get('/phone-keys', (db) => db.root.query('select id, name, created_at, last_used_at, received, saved from diary.phone_keys where person_id = $1 order by created_at desc', [db.person]));
+  post('/phone-keys', async (db, req) => { const key = newPhoneKey(); await db.root.query('insert into diary.phone_keys (id, person_id, key_hash, name) values ($1,$2,$3,$4)', [randomUUID(), db.person, sha(key), text(req.body?.name, 40) || 'iPhone']); return { key }; });
+  del('/phone-keys/:id', async (db, req) => { await db.root.query('delete from diary.phone_keys where id = $1 and person_id = $2', [id(req.params.id), db.person]); return { ok: true }; });
 
   // ---- Your data is yours ----
   get('/export.csv', async (db, req, res) => {
@@ -301,7 +311,7 @@ export function createApp(getDb) {
     res.send(`\uFEFF${[head.join(','), ...body].join('\r\n')}`);
   });
   post('/erase', async (db, req) => {
-    if (!checkPassword(req.body?.password)) throw bad('That password is not right.', 403);
+    await checkPassword(db, req.body?.password);
     await db.tx(async (t) => { await t.exec('truncate entries, facts, asks, offsets, dues, due_payments, splits, split_members, split_payments, split_skips, imports, accounts, rules, unread, closed_months, sent cascade'); });
     return { ok: true };
   });

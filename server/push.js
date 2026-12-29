@@ -1,12 +1,12 @@
 import * as webpush from 'web-push';
 import { remindersFor } from './dues.js';
 
-// The key pair that proves notifications come from this app is made once and kept in the database.
-async function vapid(db) {
-  const [row] = await db.query("select value from settings where key = 'vapid'");
+// The key pair that proves notifications come from this app is made once and kept in the database. Everyone shares it.
+async function vapid({ root }) {
+  const [row] = await root.query("select value from diary.settings where key = 'vapid'");
   if (row) return row.value;
-  await db.query("insert into settings (key, value) values ('vapid', $1::jsonb) on conflict do nothing", [JSON.stringify(webpush.generateVAPIDKeys())]);
-  return (await db.query("select value from settings where key = 'vapid'"))[0].value;
+  await root.query("insert into diary.settings (key, value) values ('vapid', $1::jsonb) on conflict do nothing", [JSON.stringify(webpush.generateVAPIDKeys())]);
+  return (await root.query("select value from diary.settings where key = 'vapid'"))[0].value;
 }
 export const publicKey = async (db) => (await vapid(db)).publicKey;
 

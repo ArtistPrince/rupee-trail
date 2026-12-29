@@ -1,4 +1,17 @@
 // Tables are made on first use. To change them later, add a new step to the end; never edit an old one.
+
+/** For the whole app: who can sign in, and which space is theirs. A person without an email is the owner of payments from before there were accounts. */
+export const SHARED_STEPS = [
+  `
+  create table diary.people (id uuid primary key, email text unique, pass text, space text not null unique, created_at timestamptz not null default now());
+  create table diary.sessions (token_hash text primary key, person_id uuid not null references diary.people(id) on delete cascade, created_at timestamptz not null default now(), expires_at timestamptz not null, device text);
+  create table diary.tries (id uuid primary key, kind text not null, who text not null, at timestamptz not null default now());
+  create table diary.phone_keys (id uuid primary key, person_id uuid not null references diary.people(id) on delete cascade, key_hash text not null unique, name text not null, created_at timestamptz not null default now(), last_used_at timestamptz, received int not null default 0, saved int not null default 0);
+  create table diary.settings (key text primary key, value jsonb not null);
+  `,
+];
+
+/** For each person, in their own space. Its sessions, login_tries and phone_keys are from before there were accounts and are no longer used. */
 export const STEPS = [
   `
   create table settings (key text primary key, value jsonb not null);

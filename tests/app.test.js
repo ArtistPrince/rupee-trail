@@ -262,13 +262,13 @@ test('the phone key can add but never read, and everything else needs the passwo
   await s.signIn();
   assert.equal((await s.call('POST', '/api/months/2026-12/close', {}, { 'x-rupee-trail': '' })).status, 403);
   assert.equal((await s.ok('GET', `/api/entries?day=${today}`)).length, 1);
-  const stored = JSON.stringify(await s.db.query('select * from phone_keys')); assert.ok(!stored.includes(key));
+  const stored = JSON.stringify(await s.root.query('select * from diary.phone_keys')); assert.ok(!stored.includes(key));
 });
 test('wrong passwords are limited', async () => {
   s.signOut();
-  const tries = []; for (let i = 0; i < 8; i++) tries.push((await s.call('POST', '/api/login', { password: `wrong ${i}` })).status);
+  const tries = []; for (let i = 0; i < 8; i++) tries.push((await s.call('POST', '/api/login', { email: s.email, password: `wrong ${i}` })).status);
   assert.deepEqual(tries, [401, 401, 401, 401, 401, 401, 429, 429]);
-  await s.db.query('delete from login_tries'); await s.signIn();
+  await s.root.query('delete from diary.tries'); await s.signIn();
 });
 test('a spreadsheet export cannot run a label as a formula', async () => {
   await s.ok('POST', '/api/entries', { direction: 'out', amount: 100, label: '=1+1', date: D(5) });

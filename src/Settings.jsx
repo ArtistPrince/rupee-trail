@@ -7,7 +7,8 @@ import { useApp, useLoad, useAction, api, go, Icon, Link, Top, Sheet, Seg, Switc
 
 export function Settings() {
   const { base, look } = useApp(), [run, busy] = useAction(), [cat, setCat] = useState(null), [wipe, setWipe] = useState(null);
-  const leave = async (all) => { await run(() => api('POST', '/logout', { everywhere: all })); window.dispatchEvent(new Event('signed-out')); };
+  // This device stops getting this person's reminders, because someone else may sign in here next.
+  const leave = async (all) => { await stopReminders().catch(() => {}); await run(() => api('POST', '/logout', { everywhere: all })); window.dispatchEvent(new Event('signed-out')); };
   return <div className="main">
     <Top title="Settings" back="/" />
     <Link to="/themes" className="rows wearing"><img src={`/themes/${look}.webp`} alt="" width="72" height="100" /><div><small>Theme</small><b>{THEMES.find((t) => t.id === look)?.name}</b><span>Choose from {THEMES.length}</span></div><Icon name="right" /></Link>
@@ -15,12 +16,20 @@ export function Settings() {
       <section className="rows">{[['/iphone', 'phone', 'iPhone messages', 'Send bank messages here by themselves'], ['/upload', 'upload', 'Statements', 'Upload PDF, Excel, or CSV'], ['/banks', 'bank', 'Bank accounts', 'Names, owners, and investment accounts']].map(([to, i, t, s]) => <Link key={to} to={to} className="row" style={{ '--c': 'var(--flat)' }}><div className="badge"><Icon name={i} /></div><div><b>{t}</b><small>{s}</small></div><Icon name="right" /></Link>)}</section>
       {look === 'classic' && <Appearance />}
       <Reminders />
-      <section className="card form"><h2>Your data</h2><p className="soft small">Payments live in your own Neon database. Message texts, statement files, and file passwords are never saved. A bank message that couldn’t be read is kept for up to 60 days so you can deal with it.</p><a className="btn" href="/api/export.csv" download>Download everything as a spreadsheet</a><button className="btn" onClick={() => leave(false)}>Sign out here</button><button className="btn" disabled={busy} onClick={() => leave(true)}>Sign out on every device</button>{wipe === null ? <button className="btn danger" onClick={() => setWipe('')}>Erase all payments</button> : <form className="form note out" onSubmit={async (e) => { e.preventDefault(); if (await run(() => api('POST', '/erase', { password: wipe }), 'Everything is erased.')) { setWipe(null); go('/'); } }}><b>This erases every payment, label, and due for good.</b><label className="field"><span>Enter your password to go ahead</span><input className="input" type="password" autoComplete="current-password" value={wipe} onChange={(e) => setWipe(e.target.value)} required /></label><div className="btnrow"><button className="btn danger" disabled={busy}>Erase everything</button><button type="button" className="btn" onClick={() => setWipe(null)}>Keep it</button></div></form>}</section>
+      <Account email={base.email} leave={leave} />
+      <section className="card form"><h2>Your data</h2><p className="soft small">Your payments are kept in a space of their own, and nobody else who signs in can see them. Whoever runs this app can open its database. Message texts, statement files, and file passwords are never saved. A bank message that couldn’t be read is kept for up to 60 days so you can deal with it.</p><a className="btn" href="/api/export.csv" download>Download everything as a spreadsheet</a>{wipe === null ? <button className="btn danger" onClick={() => setWipe('')}>Erase all payments</button> : <form className="form note out" onSubmit={async (e) => { e.preventDefault(); if (await run(() => api('POST', '/erase', { password: wipe }), 'Everything is erased.')) { setWipe(null); go('/'); } }}><b>This erases every payment, label, and due for good.</b><label className="field"><span>Enter your password to go ahead</span><input className="input" type="password" autoComplete="current-password" value={wipe} onChange={(e) => setWipe(e.target.value)} required /></label><div className="btnrow"><button className="btn danger" disabled={busy}>Erase everything</button><button type="button" className="btn" onClick={() => setWipe(null)}>Keep it</button></div></form>}</section>
     </div><div>
       <section className="card"><div className="headrow"><h2>Categories</h2><button className="textbtn" onClick={() => setCat({ grp: 'normal' })}>Add one</button></div>{base.groups.map((g) => <div key={g.id} style={{ '--c': `var(--${g.id})` }}><div className="grouphead"><span><i />{g.name}</span></div><p className="soft small" style={{ marginBottom: 8 }}>{g.hint}</p><div className="chips" style={{ flexWrap: 'wrap', margin: '0 0 8px', padding: 0 }}>{base.categories.filter((c) => c.grp === g.id).map((c) => <button key={c.id} className="chip" style={c.hidden ? { opacity: 0.5 } : undefined} onClick={() => setCat(c)}>{c.icon} {c.name}</button>)}</div></div>)}</section>
     </div></div>
     {cat && <CategorySheet c={cat} onClose={() => setCat(null)} />}
   </div>;
+}
+function Account({ email, leave }) {
+  const [run, busy] = useAction(), [f, setF] = useState(null);
+  const save = async (e) => { e.preventDefault(); if (await run(() => api('POST', '/password', f), 'Your password is changed. Other devices are signed out.')) setF(null); };
+  return <section className="card form"><h2>Your account</h2><p className="soft small" style={{ overflowWrap: 'anywhere' }}>Signed in as {email}</p>
+    {f ? <form className="form note" onSubmit={save}><input type="text" name="username" autoComplete="username" value={email} readOnly hidden /><label className="field"><span>Your password now</span><input className="input" type="password" autoComplete="current-password" value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} required /></label><label className="field"><span>New password, at least 10 characters</span><input className="input" type="password" autoComplete="new-password" minLength={10} maxLength={200} value={f.next} onChange={(e) => setF({ ...f, next: e.target.value })} required /></label><div className="btnrow"><button className="btn go" disabled={busy}>Save</button><button type="button" className="btn" onClick={() => setF(null)}>Cancel</button></div></form> : <button className="btn" onClick={() => setF({ password: '', next: '' })}>Change password</button>}
+    <button className="btn" disabled={busy} onClick={() => leave(false)}>Sign out here</button><button className="btn" disabled={busy} onClick={() => leave(true)}>Sign out on every device</button></section>;
 }
 /** The looks to choose from. One tap changes every screen, here and on your other devices. */
 export function Themes() {
@@ -54,6 +63,10 @@ function Appearance() {
   return <section className="card form"><h2>Light or dark</h2><Seg label="Light or dark" value={mode} set={(v) => { window.appTheme.setMode(v); setMode(v); }} options={[['auto', 'Automatic'], ['light', 'Light'], ['dark', 'Dark']]} /><p className="soft small">For the Classic theme. Automatic follows this device, and your choice applies only here.</p></section>;
 }
 
+async function stopReminders() {
+  const r = await navigator.serviceWorker?.getRegistration(), s = await r?.pushManager?.getSubscription();
+  if (s) { await api('POST', '/push/off', { endpoint: s.endpoint }).catch(() => {}); await s.unsubscribe(); }
+}
 export function Reminders() {
   const { say } = useApp(), [state, setState] = useState('checking'), [busy, setBusy] = useState(false);
   const isPhone = /iPhone|iPad/.test(navigator.userAgent), installed = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
@@ -69,7 +82,7 @@ export function Reminders() {
       const t = await api('POST', '/push/test'); say(t.sent ? 'Reminders are on. A test one is on its way.' : 'Reminders are on.');
     } catch (e) { say(e.message || 'Reminders could not be turned on.'); } finally { setBusy(false); }
   };
-  const offNow = async () => { const r = await navigator.serviceWorker.ready, s = await r.pushManager.getSubscription(); if (s) { await api('POST', '/push/off', { endpoint: s.endpoint }).catch(() => {}); await s.unsubscribe(); } setState('off'); };
+  const offNow = async () => { await stopReminders(); setState('off'); };
   return <section className="card form"><h2>Reminders</h2><p className="soft small">Checked once a day, between 10 and 11 in the morning: 3 days before a due date and on the day, a total of open dues at the start of each month, and at month end anyone who hasn’t paid a shared bill.</p>
     {state === 'install' && <p className="note due">On iPhone, reminders work only from the Home Screen. In Safari, tap Share, then Add to Home Screen. Open My Expense Diary from there and come back to this page.</p>}
     {state === 'no' && <p className="note">This browser can’t show reminders. They still appear on the Dues screen.</p>}
