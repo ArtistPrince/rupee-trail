@@ -1,11 +1,12 @@
 import express from 'express';
 import { randomUUID } from 'node:crypto';
 import { insertMany, spaceOf } from './db.js';
-import { login, logout, signUp, signedIn, checkPassword, changePassword, newPhoneKey, phoneKey, sha } from './auth.js';
+import { login, logout, signUp, signedIn, forgot, reset, checkPassword, changePassword, newPhoneKey, phoneKey, sha } from './auth.js';
 import { takeMessage, takeStatement, answerAsk, splitFact, addByHand } from './ingest.js';
 import { summary, toDoCounts, withCounted } from './summary.js';
 import { listDues, addDue, payDue, reopenDue, listSplits, saveSplit, matchSplits, markSplit, unmarkSplit, remindersFor } from './dues.js';
 import { publicKey, push, dailyReminders, goodEndpoint } from './push.js';
+import { mailReady, sendMail } from './mail.js';
 import { payeeKeys } from '../shared/labels.js';
 import { GROUPS } from '../shared/categories.js';
 import { isTheme } from '../shared/themes.js';
@@ -23,7 +24,8 @@ const date = (v) => { if (!isDate(v)) throw bad('Enter a real date.'); return v;
 const month = (v) => { if (!/^20\d{2}-(0[1-9]|1[0-2])$/.test(String(v))) throw bad('Choose a month.'); return v; };
 const hidden = (req) => String(req.query.off || '').split(',').filter((x) => x === 'none' || UUID.test(x)).slice(0, 100);
 
-export function createApp(getDb) {
+/** `send` stands in for real email in the tests. */
+export function createApp(getDb, { send } = {}) {
   const app = express();
   app.disable('x-powered-by');
   app.set('query parser', 'simple');
@@ -67,9 +69,11 @@ export function createApp(getDb) {
 
   app.get('/api/me', wrap(async (req) => {
     let root; try { root = await getDb(); } catch (e) { return { setup: e.setup ? 'DATABASE_URL is not set' : 'The database could not be reached. Check DATABASE_URL.' }; }
-    return { signedIn: Boolean(await signedIn(root, req)) };
+    return { signedIn: Boolean(await signedIn(root, req)), mail: Boolean(send) || mailReady() };
   }));
   app.post('/api/login', wrap(async (req, res) => login(await getDb(), req, res)));
+  app.post('/api/forgot', wrap(async (req) => { if (!send && !mailReady()) throw bad('This app can’t send email yet.', 503); return forgot(await getDb(), req, send || sendMail); }));
+  app.post('/api/reset', wrap(async (req, res) => reset(await getDb(), req, res)));
   app.post('/api/signup', wrap(async (req, res) => signUp(await getDb(), req, res)));
 
   const r = express.Router();

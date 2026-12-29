@@ -34,24 +34,31 @@ function Root() {
   if (!me) return <Loading />;
   if (me.error) return <Door><div className="box"><h1>My Expense Diary</h1><p>{me.error}</p><button className="btn go" onClick={check}>Try again</button></div></Door>;
   if (me.setup) return <Door><div className="box"><h1>Almost there</h1><p>{me.setup}.</p><p className="soft small">Add it in Vercel under Settings, then Environment Variables, and redeploy. The setup guide has the exact steps.</p><button className="btn go" onClick={check}>Check again</button></div></Door>;
-  return me.signedIn ? <Inside /> : <Door><SignIn done={() => setMe({ signedIn: true })} /></Door>;
+  return me.signedIn ? <Inside /> : <Door><SignIn mail={me.mail} done={() => setMe({ signedIn: true })} /></Door>;
 }
 const Door = ({ children }) => <div className="door"><Waves />{children}</div>;
 
-function SignIn({ done }) {
-  const [fresh, setFresh] = useState(false), [f, setF] = useState({ email: '', password: '' }), [err, setErr] = useState(null), [busy, setBusy] = useState(false);
-  const put = (k) => (e) => setF({ ...f, [k]: e.target.value });
-  const turn = (v) => { setFresh(v); setErr(null); };
+const SAY = { in: ['Your spending, month by month.', 'Sign in'], new: ['Create an account. Your payments are kept apart from everyone else’s.', 'Sign up'], forgot: ['Enter your email and we’ll send you a code to choose a new password.', 'Send me a code'], code: ['', 'Save and sign in'] };
+function SignIn({ done, mail }) {
+  const [step, setStep] = useState('in'), [f, setF] = useState({ email: '', password: '', code: '' }), [err, setErr] = useState(null), [busy, setBusy] = useState(false);
+  const put = (k) => (e) => setF({ ...f, [k]: e.target.value }), turn = (s) => { setStep(s); setErr(null); setF((x) => ({ ...x, password: '', code: '' })); };
+  const lost = step === 'forgot' || step === 'code', choose = step === 'new' || step === 'code';
   const send = async (e) => {
     e.preventDefault(); setBusy(true); setErr(null);
-    try { await api('POST', fresh ? '/signup' : '/login', f); done(); } catch (x) { setErr(x.message); } finally { setBusy(false); }
+    try {
+      if (step === 'forgot') { await api('POST', '/forgot', { email: f.email }); turn('code'); } else { await api('POST', { in: '/login', new: '/signup', code: '/reset' }[step], f); done(); }
+    } catch (x) { setErr(x.message); } finally { setBusy(false); }
   };
-  return <form onSubmit={send}><img src="/icon-192.png" alt="" /><h1>My Expense Diary</h1><p className="soft">{fresh ? 'Create an account. Your payments are kept apart from everyone else’s.' : 'Your spending, month by month.'}</p>
-    <Seg label="Sign in or sign up" value={fresh ? 'new' : 'in'} set={(v) => turn(v === 'new')} options={[['in', 'Sign in'], ['new', 'Sign up']]} />
-    <label className="field"><span>Email</span><input className="input" type="email" name="email" autoComplete="username" inputMode="email" autoCapitalize="none" spellCheck={false} maxLength={254} value={f.email} onChange={put('email')} required /></label>
-    <label className="field"><span>{fresh ? 'Choose a password, at least 10 characters' : 'Password'}</span><input key={fresh ? 'new' : 'in'} className="input" type="password" name="password" autoComplete={fresh ? 'new-password' : 'current-password'} minLength={fresh ? 10 : undefined} maxLength={200} value={f.password} onChange={put('password')} required /></label>
+  return <form onSubmit={send}><img src="/icon-192.png" alt="" /><h1>{lost ? 'Forgot password' : 'My Expense Diary'}</h1><p className="soft" style={{ overflowWrap: 'anywhere' }}>{step === 'code' ? `If ${f.email.trim()} has an account, a 6-digit code is on its way. It works for 15 minutes. Look in spam too.` : SAY[step][0]}</p>
+    {!lost && <Seg label="Sign in or sign up" value={step} set={turn} options={[['in', 'Sign in'], ['new', 'Sign up']]} />}
+    {step === 'code' ? <><input type="text" name="email" autoComplete="username" value={f.email} readOnly hidden /><label className="field"><span>Code from the email</span><input className="input" name="code" autoComplete="one-time-code" inputMode="numeric" pattern="[0-9 ]{6,8}" title="The 6 digits from the email" maxLength={8} value={f.code} onChange={put('code')} required autoFocus /></label></>
+      : <label className="field"><span>Email</span><input className="input" type="email" name="email" autoComplete="username" inputMode="email" autoCapitalize="none" spellCheck={false} maxLength={254} value={f.email} onChange={put('email')} required /></label>}
+    {step !== 'forgot' && <label className="field"><span>{step === 'code' ? 'New password, at least 10 characters' : choose ? 'Choose a password, at least 10 characters' : 'Password'}</span><input key={step} className="input" type="password" name="password" autoComplete={choose ? 'new-password' : 'current-password'} minLength={choose ? 10 : undefined} maxLength={200} value={f.password} onChange={put('password')} required /></label>}
     {err && <p className="err" role="alert">{err}</p>}
-    <button className="btn go wide" disabled={busy}>{busy ? 'One moment' : fresh ? 'Sign up' : 'Sign in'}</button></form>;
+    <button className="btn go wide" disabled={busy}>{busy ? 'One moment' : SAY[step][1]}</button>
+    {step === 'in' && mail && <button type="button" className="textbtn" onClick={() => turn('forgot')}>Forgot password?</button>}
+    {step === 'code' && <button type="button" className="textbtn" onClick={() => turn('forgot')}>Send another code</button>}
+    {lost && <button type="button" className="textbtn" onClick={() => turn('in')}>Back to sign in</button>}</form>;
 }
 
 const NAV = [['/', 'home', 'Home', 'var(--flat)'], ['/payments', 'list', 'Payments', 'var(--extra)'], ['/calendar', 'calendar', 'Calendar', 'var(--in-fill)'], ['/banks', 'bank', 'Banks', 'var(--normal)'], ['/dues', 'due', 'Dues', 'var(--due-fill)']];

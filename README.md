@@ -8,18 +8,21 @@ The setup guide (PDF) has every step in order. This page is the short version.
 
 1. Make a free Postgres database at Neon and copy its connection string.
 2. Upload this folder, or its zip, at vercel.com/drop.
-3. In the Vercel project, add this environment variable, then redeploy:
+3. In the Vercel project, add these environment variables, then redeploy:
 
 | Name | Value |
 |---|---|
 | `DATABASE_URL` | the Neon connection string |
+| `MAIL_USER` | optional, for forgotten passwords: the Gmail address the codes are sent from |
+| `MAIL_PASS` | an app password for it, made at myaccount.google.com/apppasswords. Not your Gmail password |
 
 The tables are made by themselves the first time the app opens. Then choose Sign up and enter an email and a password.
 
 ## Accounts
 
 - Anyone who has the address can make an account. Each account has its own set of tables, a separate Postgres schema, and a phone key that fills only that account.
-- Emails are not checked, and there is no "forgot password" yet, because the app sends no email. Keep your password somewhere safe.
+- Emails are not checked when someone signs up.
+- "Forgot password?" emails a 6-digit code. It appears once `MAIL_USER` and `MAIL_PASS` are set.
 - Only a salted scrypt hash of each password is stored. Whoever runs the app can open its database.
 
 **Coming from a version with one password?** Keep `APP_PASSWORD` in Vercel until you have done this: choose Sign in and enter your email and that same password. Everything you had becomes your account, and the iPhone key keeps working. Everyone else uses Sign up. After that, `APP_PASSWORD` can be removed.
@@ -43,7 +46,7 @@ npm run demo
 
 Open http://localhost:4310 and sign in as `demo@example.com` with `demo-password`.
 
-To use your own database from your computer, put the value above in a file called `.env`, then run `npm run build` and `npm start`. Never share that file.
+To use your own database from your computer, put the values above in a file called `.env`, then run `npm run build` and `npm start`. Never share that file.
 
 ## Where things are
 

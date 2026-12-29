@@ -9,6 +9,7 @@ export const SHARED_STEPS = [
   create table diary.phone_keys (id uuid primary key, person_id uuid not null references diary.people(id) on delete cascade, key_hash text not null unique, name text not null, created_at timestamptz not null default now(), last_used_at timestamptz, received int not null default 0, saved int not null default 0);
   create table diary.settings (key text primary key, value jsonb not null);
   `,
+  `create table diary.resets (person_id uuid primary key references diary.people(id) on delete cascade, code text not null, tries int not null default 0, expires_at timestamptz not null);`,
 ];
 
 /** For each person, in their own space. Its sessions, login_tries and phone_keys are from before there were accounts and are no longer used. */

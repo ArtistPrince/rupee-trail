@@ -1,4 +1,4 @@
-import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, randomInt, randomUUID, scrypt, timingSafeEqual } from 'node:crypto';
 import { addPerson, spaceOf } from './db.js';
 
 export const sha = (t) => createHash('sha256').update(String(t)).digest('hex');
@@ -84,6 +84,34 @@ export async function signUp(root, req, res) {
   return enter(root, req, res, p);
 }
 
+// ---- Forgot password: a code by email, good for 15 minutes, 5 guesses and one use ----
+/** The answer is the same whether or not the email has an account. */
+export async function forgot(root, req, send) {
+  const email = realEmail(req.body?.email), SLOW = 'You have asked for several codes. Wait an hour, then try again.';
+  await attempt(root, 'forgot', caller(req), 6, 100, '1 hour', SLOW);
+  await attempt(root, 'forgot-email', sha(email).slice(0, 24), 4, 100, '1 hour', SLOW);
+  const [p] = await root.query('select id from diary.people where email = $1', [email]);
+  if (p) {
+    const code = String(randomInt(1000000)).padStart(6, '0');
+    await root.query("insert into diary.resets (person_id, code, expires_at) values ($1, $2, now() + interval '15 minutes') on conflict (person_id) do update set code = excluded.code, tries = 0, expires_at = excluded.expires_at", [p.id, await hashOf(code)]);
+    try {
+      await send({ to: email, subject: `${code} is your My Expense Diary code`, text: `Your code is ${code}\n\nEnter it in My Expense Diary to choose a new password. It works for 15 minutes.\n\nIf you didn't ask for this, you can ignore this email. Your password stays the same. Don't share the code with anyone.` });
+    } catch (e) { console.error('mail', e.code || e.name, e.responseCode || ''); throw bad('The email could not be sent. Try again in a few minutes.', 503); }
+  }
+  return { ok: true };
+}
+export async function reset(root, req, res) {
+  const next = newPassword(req.body?.password), email = emailOf(req.body?.email);
+  await attempt(root, 'reset', caller(req), 15, 300, '15 minutes', WAIT);
+  // The guess is counted before it is checked, so many at once don't get extra tries.
+  const [r] = await root.query('update diary.resets r set tries = tries + 1 from diary.people p where p.id = r.person_id and p.email = $1 and r.expires_at > now() and r.tries < 5 returning r.person_id as id, r.code', [email]);
+  if (!(await matches(String(req.body?.code ?? '').replace(/\s/g, ''), r?.code))) throw bad('That code is not right, or it has run out. You can ask for a new one.', 403);
+  if (!(await root.query('delete from diary.resets where person_id = $1 and code = $2 returning person_id', [r.id, r.code])).length) throw bad('That code is used. Ask for a new one.', 403);
+  await root.query('update diary.people set pass = $2 where id = $1', [r.id, await hashOf(next)]);
+  await root.query('delete from diary.sessions where person_id = $1', [r.id]);
+  return enter(root, req, res, r);
+}
+
 export async function signedIn(root, req) {
   const token = cookie(req);
   if (!token) return null;
@@ -106,6 +134,7 @@ export async function changePassword(db, req) {
   const next = newPassword(req.body?.next);
   await checkPassword(db, req.body?.password);
   await db.root.query('update diary.people set pass = $2 where id = $1', [db.person, await hashOf(next)]);
+  await db.root.query('delete from diary.resets where person_id = $1', [db.person]);
   await db.root.query('delete from diary.sessions where person_id = $1 and token_hash <> $2', [db.person, sha(cookie(req) || '')]);
   return { ok: true };
 }

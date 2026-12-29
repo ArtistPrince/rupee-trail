@@ -10,7 +10,7 @@ import { CATEGORIES } from '../shared/categories.js';
 
 const PASS = 'a long enough one', OLD = 'the old app password';
 async function serve(t, options) {
-  const root = await freshDatabase(options), server = createServer(createApp(async () => root));
+  const root = await freshDatabase(options), sent = [], server = createServer(createApp(async () => root, { send: async (m) => sent.push(m) }));
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${server.address().port}`; let ip = 0;
   // Each browser has its own cookie and its own address.
@@ -24,7 +24,7 @@ async function serve(t, options) {
     };
   };
   t.after(async () => { server.closeAllConnections(); server.close(); await root.close(); });
-  return { root, browser };
+  return { root, browser, sent };
 }
 const DAY = '2026-12-05';
 const sms = (amt, ref) => ({ message: `Rs.${amt} debited from A/c XX4821 on 05-12-26 to VPA swiggy@ybl. UPI Ref ${ref}. -PNB`, sender: 'AD-PNBSMS' });
@@ -122,4 +122,39 @@ test('payments from before accounts wait for the old password, and the phone kee
   assert.equal((await s.browser()('POST', '/login', { email: 'late@example.com', password: OLD })).status, 401);
   const late = s.browser(); assert.equal((await late('POST', '/signup', { email: 'late@example.com', password: OLD })).status, 200);
   assert.deepEqual((await late('GET', `/entries?day=${DAY}`)).data, []);
+});
+
+test('forgot password: a code by email, once, for its owner only', async (t) => {
+  const s = await serve(t), a = s.browser(), b = s.browser(), c = s.browser(), NEW = 'chosen after the code';
+  await a('POST', '/signup', { email: 'asha@example.com', password: PASS }); await b('POST', '/signup', { email: 'bala@example.com', password: PASS });
+
+  // An email without an account gets the same answer, and nothing is sent.
+  const known = await c('POST', '/forgot', { email: 'Asha@example.com' }), unknown = await c('POST', '/forgot', { email: 'nobody@example.com' });
+  assert.deepEqual(known, unknown); assert.equal(known.status, 200);
+  assert.equal(s.sent.length, 1); assert.equal(s.sent[0].to, 'asha@example.com');
+  const code = /\b(\d{6})\b/.exec(s.sent[0].text)[1], other = code === '000000' ? '000001' : '000000';
+  assert.ok(!JSON.stringify(await s.root.query('select * from diary.resets')).includes(code));
+
+  const use = (email, given, password = NEW) => c('POST', '/reset', { email, code: given, password });
+  assert.equal((await use('asha@example.com', other)).status, 403);
+  assert.equal((await use('bala@example.com', code)).status, 403); assert.equal((await use('asha@example.com', '')).status, 403);
+  assert.equal((await use('asha@example.com', code, 'short')).status, 400);
+  assert.equal((await use('asha@example.com', code)).status, 200);
+  assert.equal((await c('GET', '/base')).data.email, 'asha@example.com');
+  // Everyone who was signed in to that account is out, the old password is gone, and the code can't be used again.
+  assert.equal((await a('GET', '/base')).status, 401); assert.equal((await b('GET', '/base')).status, 200);
+  assert.equal((await a('POST', '/login', { email: 'asha@example.com', password: PASS })).status, 401); assert.equal((await a('POST', '/login', { email: 'asha@example.com', password: NEW })).status, 200);
+  assert.equal((await use('asha@example.com', code)).status, 403);
+
+  // Five wrong guesses at once use the code up, and so does time.
+  await c('POST', '/forgot', { email: 'asha@example.com' }); const second = /\b(\d{6})\b/.exec(s.sent.at(-1).text)[1], wrong = second === '000000' ? '000001' : '000000';
+  await Promise.all(Array.from({ length: 5 }, () => use('asha@example.com', wrong)));
+  assert.equal((await use('asha@example.com', second)).status, 403);
+  await c('POST', '/forgot', { email: 'asha@example.com' }); const third = /\b(\d{6})\b/.exec(s.sent.at(-1).text)[1];
+  await s.root.query("update diary.resets set expires_at = now() - interval '1 second'");
+  assert.equal((await use('asha@example.com', third)).status, 403);
+
+  // Nobody can flood an inbox.
+  const codes = []; for (let i = 0; i < 3; i++) codes.push((await s.browser()('POST', '/forgot', { email: 'asha@example.com' })).status);
+  assert.deepEqual(codes, [200, 429, 429]);
 });
