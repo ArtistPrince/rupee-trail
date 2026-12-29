@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { rupees } from '../shared/money.js';
 import { bankName } from '../shared/banks.js';
 
@@ -91,7 +92,8 @@ export function Sheet({ title, onClose, children }) {
     document.addEventListener('keydown', key); const old = document.body.style.overflow; document.body.style.overflow = 'hidden';
     return () => { document.removeEventListener('keydown', key); document.body.style.overflow = old; before?.focus?.({ preventScroll: true }); };
   }, []); // eslint-disable-line
-  return <><div className="veil" onClick={onClose} /><div className="sheet" role="dialog" aria-modal="true" aria-label={title} tabIndex={-1} ref={box} style={{ outline: 0 }}><div className="grab" /><div className="top"><h2>{title}</h2><button className="icon plain" onClick={onClose} aria-label="Close"><Icon name="close" /></button></div>{children}</div></>;
+  // Kept on the page itself: inside a card or a moving part, it would be placed and cut off by that part instead of the screen.
+  return createPortal(<><div className="veil" onClick={onClose} /><div className="sheet" role="dialog" aria-modal="true" aria-label={title} tabIndex={-1} ref={box} style={{ outline: 0 }}><div className="sheethead"><div className="top"><h2>{title}</h2><button className="icon plain" onClick={onClose} aria-label="Close"><Icon name="close" /></button></div></div>{children}</div></>, document.body);
 }
 export const Switch = ({ on, set, children }) => <button type="button" className="switch" role="switch" aria-checked={on} onClick={() => set(!on)}><span>{children}</span><i /></button>;
 export const Seg = ({ value, set, options, label }) => <div className="seg" role="group" aria-label={label}>{options.map(([v, t]) => <button type="button" key={v} aria-pressed={v === value} onClick={() => set(v)}>{t}</button>)}</div>;
