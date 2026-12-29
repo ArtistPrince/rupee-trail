@@ -274,3 +274,17 @@ test('a spreadsheet export cannot run a label as a formula', async () => {
   await s.ok('POST', '/api/entries', { direction: 'out', amount: 100, label: '=1+1', date: D(5) });
   assert.match(await s.ok('GET', '/api/export.csv'), /'=1\+1/);
 });
+
+test('a theme is saved for every device, and an unknown one is refused', async () => {
+  const { THEMES } = await import('../shared/themes.js');
+  assert.equal(THEMES.length, 20); assert.equal(new Set(THEMES.map((t) => t.id)).size, 20);
+  for (const { id } of THEMES) { await s.ok('POST', '/api/theme', { theme: id }); assert.equal((await s.ok('GET', '/api/base')).theme, id); }
+  assert.equal((await s.call('POST', '/api/theme', { theme: 'nope' })).status, 400);
+  assert.equal((await s.ok('GET', '/api/base')).theme, THEMES.at(-1).id);
+  await s.ok('POST', '/api/theme', { theme: 'classic' });
+});
+test('the spending of each day adds up to the month', async () => {
+  await upload([row({ date: D(3), amount: 2000, narration: 'TEA' }), row({ date: D(3), amount: 45000, narration: 'UPI/SWIGGY' }), row({ date: D(9), amount: 7500, narration: 'SHOP' }), row({ date: D(9), amount: 90000, direction: 'in', narration: 'SALARY' })]);
+  const r = await sum(), day = (d) => ['flat', 'normal', 'extra', 'unsorted'].reduce((n, k) => n + (d[k] || 0), 0);
+  assert.equal(r.days.reduce((n, d) => n + day(d), 0), r.now.spent); assert.equal(day(r.days[2]), 47000); assert.equal(day(r.days[8]), 7500);
+});

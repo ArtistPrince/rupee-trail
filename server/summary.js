@@ -48,7 +48,7 @@ export async function summary(db, { month, off = [] }) {
        from v where month between $2 and $3 group by 1, 2`, [from, month, cut]),
     q(`select coalesce(category_id, '') as id, bucket, sum(value) filter (where month = $2)::bigint as now, sum(value) filter (where month = $3)::bigint as before, sum(value) filter (where month = $3 and day <= $4)::bigint as before_cut,
          count(*) filter (where month = $2)::int as n from v where month in ($2, $3) and bucket <> 'none' group by 1, 2`, [month, prev, cut]),
-    q(`select month, day, sum(value)::bigint as v from v where month in ($2, $3) and bucket in ${SPEND} group by 1, 2 order by 1, 2`, [month, prev]),
+    q(`select month, day, bucket, sum(value)::bigint as v from v where month in ($2, $3) and bucket in ${SPEND} group by 1, 2, 3 order by 1, 2`, [month, prev]),
     q(`select label, bucket, min(category_id) as category_id, sum(value)::bigint as v, count(*)::int as n from v where month = $2 and label is not null and direction = 'out' and bucket in ('flat','normal','extra','unsorted','invest') and remaining > 0 group by 1, 2 order by 4 desc limit 12`, [month]),
     q(`select coalesce(account_id::text, 'none') as id, coalesce(sum(value) filter (where bucket in ${SPEND}), 0)::bigint as spent, coalesce(sum(value) filter (where bucket = 'earning'), 0)::bigint as earned, coalesce(sum(value) filter (where bucket = 'invest'), 0)::bigint as invested,
          coalesce(sum(value) filter (where bucket = 'none' and direction = 'out'), 0)::bigint as moved from v where month = $2 group by 1`, [month]),
@@ -65,13 +65,14 @@ export async function summary(db, { month, off = [] }) {
   };
   const months = Array.from({ length: 12 }, (_, i) => addMonths(from, i)).map((m) => ({ month: m, ...totals(m) }));
   const firstWithData = months.findIndex((m) => m.earned || m.spent || m.invested || m.moved);
-  const run = (m, last) => { let s = 0; const d = new Map(byDay.filter((r) => r.month === m).map((r) => [r.day, Number(r.v)])); return Array.from({ length: last }, (_, i) => (s += d.get(i + 1) || 0)); };
+  const run = (m, last) => { let s = 0; const d = new Map(); for (const r of byDay) if (r.month === m) d.set(r.day, (d.get(r.day) || 0) + Number(r.v)); return Array.from({ length: last }, (_, i) => (s += d.get(i + 1) || 0)); };
   const cats = byCategory.map((r) => ({ id: r.id, bucket: r.bucket, now: Number(r.now || 0), before: Number(r.before || 0), beforeCut: Number(r.before_cut || 0), n: r.n }));
   const out = {
     month, today, current, day: cut, daysInMonth: daysInMonth(month),
     now: totals(month), before: totals(prev), beforeSoFar: totals(prev, 'v_cut'), prev,
     months: firstWithData < 0 ? months.slice(-1) : months.slice(Math.min(firstWithData, 9)),
     categories: cats, payees: payees.map((p) => ({ ...p, v: Number(p.v) })),
+    days: Array.from({ length: daysInMonth(month) }, (_, i) => ({ flat: 0, normal: 0, extra: 0, unsorted: 0, ...Object.fromEntries(byDay.filter((r) => r.month === month && r.day === i + 1).map((r) => [r.bucket, Number(r.v)])) })),
     running: { now: run(month, current ? cut : daysInMonth(month)), before: run(prev, daysInMonth(prev)) },
     accounts: byAccount.map((a) => ({ id: a.id, spent: Number(a.spent), earned: Number(a.earned), invested: Number(a.invested), moved: Number(a.moved) })),
     biggest: biggest.map((b) => ({ ...b, v: Number(b.v) })), small: { n: small[0].n, v: Number(small[0].v) }, todo,

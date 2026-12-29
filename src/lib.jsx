@@ -105,7 +105,7 @@ export function BankFilter() {
   if (base.accounts.length < 2) return null;
   const mine = base.accounts.filter((a) => a.owner === 'me'), notMine = base.accounts.filter((a) => a.owner && a.owner !== 'me');
   const only = notMine.length > 0 && notMine.every((a) => off.includes(a.id)) && !mine.some((a) => off.includes(a.id));
-  return <div className="chips" role="group" aria-label="Bank accounts shown">
+  return <div className="chips banks" role="group" aria-label="Bank accounts shown">
     <button className="chip" aria-pressed={!off.length} onClick={() => setOff([])}>All banks</button>
     {mine.length > 0 && notMine.length > 0 && <button className="chip" aria-pressed={only} onClick={() => setOff(notMine.map((a) => a.id))}>Only mine</button>}
     {base.accounts.map((a) => { const hidden = off.includes(a.id); return <button key={a.id} className={`chip ${hidden ? 'off' : ''}`} aria-pressed={undefined} role="switch" aria-checked={!hidden} onClick={() => setOff(hidden ? off.filter((x) => x !== a.id) : [...off, a.id])}><span>{accountName(a)}</span>{a.owner === 'father' && <small className="soft">Father</small>}</button>; })}

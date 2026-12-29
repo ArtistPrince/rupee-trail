@@ -1,12 +1,16 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { dayName } from '../shared/dates.js';
+import { THEMES, KINDS_OF_THEME } from '../shared/themes.js';
+import { ready } from './heroes.jsx';
 import { useApp, useLoad, useAction, api, go, Icon, Link, Top, Sheet, Seg, Switch } from './lib.jsx';
 
 export function Settings() {
-  const { base } = useApp(), [run, busy] = useAction(), [cat, setCat] = useState(null), [wipe, setWipe] = useState(null);
+  const { base, look } = useApp(), [run, busy] = useAction(), [cat, setCat] = useState(null), [wipe, setWipe] = useState(null);
   const leave = async (all) => { await run(() => api('POST', '/logout', { everywhere: all })); window.dispatchEvent(new Event('signed-out')); };
   return <div className="main">
     <Top title="Settings" back="/" />
+    <Link to="/themes" className="rows wearing"><img src={`/themes/${look}.webp`} alt="" width="72" height="100" /><div><small>Theme</small><b>{THEMES.find((t) => t.id === look)?.name}</b><span>Choose from {THEMES.length}</span></div><Icon name="right" /></Link>
     <div className="two even"><div>
       <section className="rows">{[['/iphone', 'phone', 'iPhone messages', 'Send bank messages here by themselves'], ['/upload', 'upload', 'Statements', 'Upload PDF, Excel, or CSV'], ['/banks', 'bank', 'Bank accounts', 'Names, owners, and investment accounts']].map(([to, i, t, s]) => <Link key={to} to={to} className="row" style={{ '--c': 'var(--flat)' }}><div className="badge"><Icon name={i} /></div><div><b>{t}</b><small>{s}</small></div><Icon name="right" /></Link>)}</section>
       <Reminders />
@@ -16,6 +20,26 @@ export function Settings() {
     </div></div>
     {cat && <CategorySheet c={cat} onClose={() => setCat(null)} />}
   </div>;
+}
+/** The looks to choose from. One tap changes every screen, here and on your other devices. */
+export function Themes() {
+  const { look, setLook, say } = useApp(), busy = useRef(null), chosen = useRef(null), [wait, setWait] = useState(null), [kind, setKind] = useState('');
+  useEffect(() => { chosen.current?.scrollIntoView({ block: 'nearest' }); }, []);
+  const wear = async (id) => {
+    if (id === look && !busy.current) return;
+    const before = look; let shown; busy.current = id; setWait(id);
+    try { await ready(id); } catch { if (busy.current === id) { busy.current = null; setWait(null); say('This theme could not be loaded. Load the page again, then choose it.'); } return; }
+    if (busy.current !== id) return;
+    setWait(null);
+    const put = () => setLook(id);
+    if (document.startViewTransition && !matchMedia('(prefers-reduced-motion: reduce)').matches) shown = document.startViewTransition(() => flushSync(put)).updateCallbackDone; else put();
+    try { await api('POST', '/theme', { theme: id }); } catch (e) { await shown; if (busy.current === id) setLook(before); say(e.message); }
+    if (busy.current === id) busy.current = null;
+  };
+  const list = THEMES.filter((t) => t.kinds.includes(kind));
+  return <div className="main"><Top title="Themes" sub="Tap one to change every screen. Your other devices follow the next time they open the app." back="/settings" />
+    <div className="chips" role="group" aria-label="Show">{KINDS_OF_THEME.map(([k, t]) => <button key={k} className="chip" aria-pressed={kind === k} onClick={() => setKind(k)}>{t} <small>{THEMES.filter((x) => x.kinds.includes(k)).length}</small></button>)}</div>
+    <div className="themes" role="radiogroup" aria-label="Theme">{list.map((t) => <button key={t.id} ref={look === t.id ? chosen : null} role="radio" aria-checked={look === t.id} aria-busy={wait === t.id || undefined} className="theme" onClick={() => wear(t.id)}><img src={`/themes/${t.id}.webp`} alt="" width="180" height="250" loading="lazy" /><b>{t.name}</b><small>{t.about}</small></button>)}</div></div>;
 }
 function CategorySheet({ c, onClose }) {
   const { base } = useApp(), [run, busy] = useAction(), [name, setName] = useState(c.name || ''), [icon, setIcon] = useState(c.icon || '🏷️'), [grp, setGrp] = useState(c.grp);

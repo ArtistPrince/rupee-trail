@@ -17,6 +17,14 @@ The setup guide (PDF) has every step in order. This page is the short version.
 
 The tables are made by themselves the first time the app opens.
 
+## Replace a version that is already online
+
+Download the spreadsheet from Settings first, as a safety copy. Then unzip the new version and drop the folder onto the same project in the Vercel dashboard. Payments, labels, the password and the iPhone key stay, because they are in the database and in the project's settings. Dropping it at vercel.com/drop would make a second project instead.
+
+## Themes
+
+The app has 20 themes, under Settings, then Theme. The choice is saved in the database, so every device follows it and an update keeps it. Nothing else changes with the theme.
+
 ## Try it on a computer first
 
 Needs Node 22 or newer. The sample payments are made up and disappear when you stop it.
@@ -47,7 +55,8 @@ Good places to start a change:
 - Banks and their message names: `shared/banks.js`
 - How a message is read: `shared/sms.js`
 - How two records are judged to be one payment: `shared/match.js`
-- Colours: the top of `src/styles.css`
+- Themes: names, groups and order in `shared/themes.js`, and the small pictures in `public/themes/`. Classic's colours are at the top of `src/styles.css`. The other nine of the first ten have their colours and shapes in `src/themes.css` and the top of their dashboard in `src/heroes.jsx`.
+- The newer ten each have two files of their own in `src/looks/`, which a phone downloads only when that theme is chosen. To add one, copy a pair, add it to `shared/themes.js` and to the list called `LATER` in `src/heroes.jsx`, and put a picture in `public/themes/`.
 
 ## Check it still works
 
