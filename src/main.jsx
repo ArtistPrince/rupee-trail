@@ -1,4 +1,4 @@
-import { Component, useCallback, useEffect, useMemo, useState } from 'react';
+import { Component, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import '@fontsource-variable/bricolage-grotesque';
 import '@fontsource-variable/figtree';
@@ -64,6 +64,19 @@ function SignIn({ done, mail }) {
 const NAV = [['/', 'home', 'Home', 'var(--flat)'], ['/payments', 'list', 'Payments', 'var(--extra)'], ['/calendar', 'calendar', 'Calendar', 'var(--in-fill)'], ['/banks', 'bank', 'Banks', 'var(--normal)'], ['/dues', 'due', 'Dues', 'var(--due-fill)']];
 const MORE = [['/label', 'tag', 'To label'], ['/match', 'swap', 'Cancel out'], ['/upload', 'upload', 'Add payments'], ['/settings', 'gear', 'Settings']];
 
+/** On a phone the bar scrolls sideways, and a small arrow shows on the side where there is more. */
+function Tabs({ path, children }) {
+  const bar = useRef(null), [more, setMore] = useState({ left: false, right: false });
+  const look = useCallback(() => { const b = bar.current; if (!b) return; const left = b.scrollLeft > 12, right = b.scrollWidth - b.clientWidth - b.scrollLeft > 12; setMore((m) => (m.left === left && m.right === right ? m : { left, right })); }, []);
+  useEffect(() => { const watch = new ResizeObserver(look); watch.observe(bar.current); for (const a of bar.current.children) watch.observe(a); return () => watch.disconnect(); }, [look]);
+  // Bring the page that is open into view.
+  useEffect(() => { const b = bar.current, on = b.querySelector('[aria-current]'); if (on) b.scrollTo({ left: on.offsetLeft - (b.clientWidth - on.offsetWidth) / 2, behavior: 'smooth' }); }, [path]);
+  const go = (way) => bar.current.scrollBy({ left: way * bar.current.clientWidth * 0.7, behavior: 'smooth' });
+  return <><div className={`tabs ${more.left ? 'l' : ''} ${more.right ? 'r' : ''}`} ref={bar} onScroll={look}>{children}</div>
+    {more.left && <button type="button" className="tabarrow left" onClick={() => go(-1)} aria-label="Show earlier tabs"><Icon name="left" /></button>}
+    {more.right && <button type="button" className="tabarrow" onClick={() => go(1)} aria-label="Show more tabs"><Icon name="right" /></button>}</>;
+}
+
 function Inside() {
   const { path, query } = useRoute();
   const [base, setBase] = useState(null), [error, setError] = useState(null), [look, setLook] = useState(() => document.documentElement.dataset.theme || 'classic'), [version, setVersion] = useState(0), [toast, setToast] = useState(null);
@@ -85,7 +98,7 @@ function Inside() {
   const screen = { '': <Home />, payments: <Payments query={query} />, calendar: <Calendar />, banks: two ? <Bank key={two} id={two} /> : <Banks />, dues: <Dues splitId={two} />, label: <Label />, match: <Match query={query} />, upload: <Upload />, settings: <Settings />, themes: <Themes />, iphone: <IPhone /> }[one] || <div className="main"><div className="card empty"><b>There is nothing at this address</b><Link className="btn go" to="/">Go home</Link></div></div>;
   const here = (to) => (to === '/' ? path === '/' : path.startsWith(to) || (to === '/settings' && path === '/themes')) || undefined;
   return <App.Provider value={value}><div className="frame">
-    <nav className="nav" aria-label="Main"><div className="brand"><img src="/icon-192.png" alt="" /><span>My Expense Diary</span></div>{NAV.map(([to, i, t, c]) => <Link key={to} to={to} aria-current={here(to) && 'page'} style={{ '--tab': c }}><Icon name={i} /><span>{t}</span>{to === '/' && waiting > 0 && <span className="dot only-phone" aria-label={`${waiting} to look at`}>{waiting > 99 ? '99+' : waiting}</span>}</Link>)}{MORE.map(([to, i, t]) => <Link key={to} to={to} className="more-only" aria-current={here(to) && 'page'}><Icon name={i} /><span>{t}</span>{to === '/label' && waiting > 0 && <span className="dot">{waiting > 99 ? '99+' : waiting}</span>}</Link>)}</nav>
+    <nav className="nav" aria-label="Main"><div className="brand"><img src="/icon-192.png" alt="" /><span>My Expense Diary</span></div><Tabs path={path}>{NAV.map(([to, i, t, c]) => <Link key={to} to={to} aria-current={here(to) && 'page'} style={{ '--tab': c }}><Icon name={i} /><span>{t}</span>{to === '/' && waiting > 0 && <span className="dot only-phone" aria-label={`${waiting} to look at`}>{waiting > 99 ? '99+' : waiting}</span>}</Link>)}{MORE.map(([to, i, t]) => <Link key={to} to={to} aria-current={here(to) && 'page'}><Icon name={i} /><span>{t}</span>{to === '/label' && waiting > 0 && <span className="dot">{waiting > 99 ? '99+' : waiting}</span>}</Link>)}</Tabs></nav>
     <main key={one}>{screen}</main>
     {toast && <div className="toast" role="status" key={toast.id}><span>{toast.text}</span>{toast.act && <button onClick={() => { toast.act.run(); setToast(null); }}>{toast.act.text}</button>}</div>}
   </div></App.Provider>;
