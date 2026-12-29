@@ -289,7 +289,7 @@ export function createApp(getDb) {
     const head = ['Date', 'Time', 'Money', 'Amount', 'Label', 'Category', 'Group', 'Bank', 'Account ending', 'Name', 'UPI ID', 'Reference', 'Refund', 'Note'];
     const body = rows.map((e) => [e.date, e.time, e.direction === 'in' ? 'In' : 'Out', (Number(e.amount) / 100).toFixed(2), e.label, e.category, GROUPS.find((g) => g.id === e.grp)?.name, e.bank, e.last4, e.payee, e.vpa, e.ref, e.is_refund ? 'Yes' : '', e.note].map(cell).join(','));
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
-    res.setHeader('Content-Disposition', `attachment; filename="rupee-trail-${indiaNow().date}.csv"`);
+    res.setHeader('Content-Disposition', `attachment; filename="my-expense-diary-${indiaNow().date}.csv"`);
     res.send(`\uFEFF${[head.join(','), ...body].join('\r\n')}`);
   });
   post('/erase', async (db, req) => {

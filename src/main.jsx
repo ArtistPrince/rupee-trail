@@ -22,7 +22,7 @@ function Root() {
   const check = useCallback(() => api('GET', '/me').then(setMe, (e) => setMe({ error: e.message })), []);
   useEffect(() => { check(); const out = () => setMe({ signedIn: false }); window.addEventListener('signed-out', out); navigator.serviceWorker?.register('/sw.js').catch(() => {}); return () => window.removeEventListener('signed-out', out); }, [check]);
   if (!me) return <Loading />;
-  if (me.error) return <Door><div className="box"><h1>Rupee Trail</h1><p>{me.error}</p><button className="btn go" onClick={check}>Try again</button></div></Door>;
+  if (me.error) return <Door><div className="box"><h1>My Expense Diary</h1><p>{me.error}</p><button className="btn go" onClick={check}>Try again</button></div></Door>;
   if (me.setup) return <Door><div className="box"><h1>Almost there</h1><p>{me.setup}.</p><p className="soft small">Add it in Vercel under Settings, then Environment Variables, and redeploy. The setup guide has the exact steps.</p><button className="btn go" onClick={check}>Check again</button></div></Door>;
   return me.signedIn ? <Inside /> : <Door><SignIn done={() => setMe({ signedIn: true })} /></Door>;
 }
@@ -30,7 +30,7 @@ const Door = ({ children }) => <div className="door"><Waves />{children}</div>;
 
 function SignIn({ done }) {
   const [p, setP] = useState(''), [err, setErr] = useState(null), [busy, setBusy] = useState(false);
-  return <form onSubmit={async (e) => { e.preventDefault(); setBusy(true); setErr(null); try { await api('POST', '/login', { password: p }); done(); } catch (x) { setErr(x.message); } finally { setBusy(false); } }}><img src="/icon-192.png" alt="" /><h1>Rupee Trail</h1><p className="soft">Your spending, month by month.</p><input type="text" name="username" autoComplete="username" defaultValue="Rupee Trail" hidden readOnly /><label className="field"><span>Password</span><input className="input" type="password" autoComplete="current-password" value={p} onChange={(e) => setP(e.target.value)} required autoFocus /></label>{err && <p className="err" role="alert">{err}</p>}<button className="btn go wide" disabled={busy}>{busy ? 'Opening' : 'Open'}</button></form>;
+  return <form onSubmit={async (e) => { e.preventDefault(); setBusy(true); setErr(null); try { await api('POST', '/login', { password: p }); done(); } catch (x) { setErr(x.message); } finally { setBusy(false); } }}><img src="/icon-192.png" alt="" /><h1>My Expense Diary</h1><p className="soft">Your spending, month by month.</p><input type="text" name="username" autoComplete="username" defaultValue="My Expense Diary" hidden readOnly /><label className="field"><span>Password</span><input className="input" type="password" autoComplete="current-password" value={p} onChange={(e) => setP(e.target.value)} required autoFocus /></label>{err && <p className="err" role="alert">{err}</p>}<button className="btn go wide" disabled={busy}>{busy ? 'Opening' : 'Open'}</button></form>;
 }
 
 const NAV = [['/', 'home', 'Home', 'var(--flat)'], ['/payments', 'list', 'Payments', 'var(--extra)'], ['/calendar', 'calendar', 'Calendar', 'var(--in-fill)'], ['/banks', 'bank', 'Banks', 'var(--normal)'], ['/dues', 'due', 'Dues', 'var(--due-fill)']];
@@ -54,7 +54,7 @@ function Inside() {
   const screen = { '': <Home />, payments: <Payments query={query} />, calendar: <Calendar />, banks: two ? <Bank key={two} id={two} /> : <Banks />, dues: <Dues splitId={two} />, label: <Label />, match: <Match query={query} />, upload: <Upload />, settings: <Settings />, iphone: <IPhone /> }[one] || <div className="main"><div className="card empty"><b>There is nothing at this address</b><Link className="btn go" to="/">Go home</Link></div></div>;
   const here = (to) => (to === '/' ? path === '/' : path.startsWith(to)) || undefined;
   return <App.Provider value={value}><div className="frame">
-    <nav className="nav" aria-label="Main"><div className="brand"><img src="/icon-192.png" alt="" />Rupee Trail</div>{NAV.map(([to, i, t, c]) => <Link key={to} to={to} aria-current={here(to) && 'page'} style={{ '--tab': c }}><Icon name={i} />{t}{to === '/' && waiting > 0 && <span className="dot only-phone" aria-label={`${waiting} to look at`}>{waiting > 99 ? '99+' : waiting}</span>}</Link>)}{MORE.map(([to, i, t]) => <Link key={to} to={to} className="more-only" aria-current={here(to) && 'page'}><Icon name={i} />{t}{to === '/label' && waiting > 0 && <span className="dot">{waiting > 99 ? '99+' : waiting}</span>}</Link>)}</nav>
+    <nav className="nav" aria-label="Main"><div className="brand"><img src="/icon-192.png" alt="" />My Expense Diary</div>{NAV.map(([to, i, t, c]) => <Link key={to} to={to} aria-current={here(to) && 'page'} style={{ '--tab': c }}><Icon name={i} />{t}{to === '/' && waiting > 0 && <span className="dot only-phone" aria-label={`${waiting} to look at`}>{waiting > 99 ? '99+' : waiting}</span>}</Link>)}{MORE.map(([to, i, t]) => <Link key={to} to={to} className="more-only" aria-current={here(to) && 'page'}><Icon name={i} />{t}{to === '/label' && waiting > 0 && <span className="dot">{waiting > 99 ? '99+' : waiting}</span>}</Link>)}</nav>
     <main key={one}>{screen}</main>
     {toast && <div className="toast" role="status" key={toast.id}><span>{toast.text}</span>{toast.act && <button onClick={() => { toast.act.run(); setToast(null); }}>{toast.act.text}</button>}</div>}
   </div></App.Provider>;

@@ -22,4 +22,4 @@ web.use((req, res, next) => (req.path.startsWith('/api/') ? api(req, res, next) 
 web.use(express.static('dist'));
 web.use((req, res) => res.sendFile('index.html', { root: 'dist' }));
 const port = Number(process.env.PORT || 4310);
-web.listen(port, '127.0.0.1', () => console.log(`Rupee Trail: http://localhost:${port}${demo ? '   password: demo-password' : ''}`));
+web.listen(port, '127.0.0.1', () => console.log(`My Expense Diary: http://localhost:${port}${demo ? '   password: demo-password' : ''}`));

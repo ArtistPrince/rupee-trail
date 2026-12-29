@@ -1,4 +1,4 @@
-# Rupee Trail
+# My Expense Diary
 
 A private expense tracker for one person. It reads bank messages from an iPhone and PDF or Excel statements, counts each payment once, and shows each month by category and by bank.
 

@@ -4,7 +4,7 @@ self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));
 self.addEventListener('push', (e) => {
   let m = {};
   try { m = e.data.json(); } catch { /* show a plain reminder */ }
-  e.waitUntil(self.registration.showNotification(m.title || 'Rupee Trail', { body: m.body || 'You have a reminder.', icon: '/icon-192.png', badge: '/icon-192.png', data: { url: typeof m.url === 'string' && m.url.startsWith('/') ? m.url : '/' } }));
+  e.waitUntil(self.registration.showNotification(m.title || 'My Expense Diary', { body: m.body || 'You have a reminder.', icon: '/icon-192.png', badge: '/icon-192.png', data: { url: typeof m.url === 'string' && m.url.startsWith('/') ? m.url : '/' } }));
 });
 self.addEventListener('notificationclick', (e) => {
   e.notification.close();

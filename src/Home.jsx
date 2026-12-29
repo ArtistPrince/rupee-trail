@@ -22,7 +22,7 @@ export function Home() {
   const kinds = KINDS.filter(([k]) => s.now[k] > 0), whole = kinds.reduce((n, [k]) => n + s.now[k], 0);
 
   return <div className="main rise">
-    <header className="top only-phone"><h1>Rupee Trail</h1><Link className="icon" to="/upload" aria-label="Add payments"><Icon name="plus" /></Link><Link className="icon" to="/settings" aria-label="Settings"><Icon name="gear" /></Link></header>
+    <header className="top only-phone"><h1>My Expense Diary</h1><Link className="icon" to="/upload" aria-label="Add payments"><Icon name="plus" /></Link><Link className="icon" to="/settings" aria-label="Settings"><Icon name="gear" /></Link></header>
     <BankFilter />
     <section className="hero">
       <Waves />

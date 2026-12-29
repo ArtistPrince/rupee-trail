@@ -1,6 +1,6 @@
 {
-  "name": "Rupee Trail",
-  "short_name": "Rupee Trail",
+  "name": "My Expense Diary",
+  "short_name": "Expense Diary",
   "description": "Your spending, month by month",
   "id": "/",
   "start_url": "/",

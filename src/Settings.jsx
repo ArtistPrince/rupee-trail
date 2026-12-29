@@ -41,9 +41,9 @@ export function Reminders() {
   };
   const offNow = async () => { const r = await navigator.serviceWorker.ready, s = await r.pushManager.getSubscription(); if (s) { await api('POST', '/push/off', { endpoint: s.endpoint }).catch(() => {}); await s.unsubscribe(); } setState('off'); };
   return <section className="card form"><h2>Reminders</h2><p className="soft small">Checked once a day, between 10 and 11 in the morning: 3 days before a due date and on the day, a total of open dues at the start of each month, and at month end anyone who hasn’t paid a shared bill.</p>
-    {state === 'install' && <p className="note due">On iPhone, reminders work only from the Home Screen. In Safari, tap Share, then Add to Home Screen. Open Rupee Trail from there and come back to this page.</p>}
+    {state === 'install' && <p className="note due">On iPhone, reminders work only from the Home Screen. In Safari, tap Share, then Add to Home Screen. Open My Expense Diary from there and come back to this page.</p>}
     {state === 'no' && <p className="note">This browser can’t show reminders. They still appear on the Dues screen.</p>}
-    {state === 'blocked' && <p className="note out">Notifications are blocked for Rupee Trail. Turn them on in this device’s notification settings, then come back.</p>}
+    {state === 'blocked' && <p className="note out">Notifications are blocked for My Expense Diary. Turn them on in this device’s notification settings, then come back.</p>}
     {(state === 'on' || state === 'off') && <Switch on={state === 'on'} set={(v) => !busy && (v ? on() : offNow())}>Remind me on this device</Switch>}
     {state === 'on' && <button className="btn" onClick={() => api('POST', '/push/test').then((t) => say(t.sent ? 'Sent. It should arrive in a moment.' : 'It could not be sent. Turn reminders off and on again.'), (e) => say(e.message))}>Send a test reminder</button>}
   </section>;
