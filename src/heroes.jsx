@@ -123,8 +123,8 @@ function band(y, amp, len, shift) { let p = ''; for (let x = 0; x <= 800; x += 4
 const LINES = Array.from({ length: 26 }, (_, i) => band(10 + i * 8, 15, 210, i * 0.26));
 function Rupee({ s, pick, say }) {
   const whole = kindsOf(s).reduce((n, [k]) => n + s.now[k], 0);
-  return <section className="h-rupee"><div className="r-note"><svg className="r-lines" viewBox="0 0 800 220" preserveAspectRatio="none" aria-hidden="true">{LINES.map((d, i) => <path key={i} d={d} />)}</svg><div className="r-micro" aria-hidden="true">{'rupee trail '.repeat(40)}</div>
-      {pick}<div className="r-body"><div className="r-seal"><Rosette><text y="24" textAnchor="middle">₹</text></Rosette></div><div><div className="lead">Spent in {monthName(s.month).split(' ')[0]}</div><div className="big num"><Count value={s.now.spent} /></div><p>{say}</p></div></div><div className="r-micro" aria-hidden="true">{'rupee trail '.repeat(40)}</div></div>
+  return <section className="h-rupee"><div className="r-note"><svg className="r-lines" viewBox="0 0 800 220" preserveAspectRatio="none" aria-hidden="true">{LINES.map((d, i) => <path key={i} d={d} />)}</svg><div className="r-micro" aria-hidden="true">{'my expense diary '.repeat(30)}</div>
+      {pick}<div className="r-body"><div className="r-seal"><Rosette><text y="24" textAnchor="middle">₹</text></Rosette></div><div><div className="lead">Spent in {monthName(s.month).split(' ')[0]}</div><div className="big num"><Count value={s.now.spent} /></div><p>{say}</p></div></div><div className="r-micro" aria-hidden="true">{'my expense diary '.repeat(30)}</div></div>
     {whole > 0 && <div className="r-small">{kindsOf(s).map(([k, t], i) => <button key={k} style={{ '--c': `var(--${k})`, animationDelay: `${300 + i * 90}ms` }} onClick={() => goKind(k)}><svg viewBox="-60 -60 120 120" aria-hidden="true">{[0, 1, 2, 3].map((j) => <path key={j} d={petals(8 + i * 2, 44 - j * 6, 9, (j * Math.PI) / 4)} />)}</svg><span>{t}</span><b className="num">{rupees(s.now[k])}</b><small>{Math.round((s.now[k] / whole) * 100)}% of spending</small></button>)}</div>}</section>;
 }
 
