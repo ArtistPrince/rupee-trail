@@ -29,6 +29,8 @@ The tables are made by themselves the first time the app opens. Then choose Sign
 
 ## Replace a version that is already online
 
+If GitHub is connected to the Vercel project, every push to `main` goes live by itself. Otherwise:
+
 Download the spreadsheet from Settings first, as a safety copy. Then unzip the new version and drop the folder onto the same project in the Vercel dashboard. Payments, labels, accounts and phone keys stay, because they are in the database. Dropping it at vercel.com/drop would make a second project instead.
 
 ## Themes
