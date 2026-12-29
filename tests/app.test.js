@@ -322,3 +322,14 @@ test('cash counts in the month, never in a bank, and is never taken for a bank p
   const two = await upload([row({ date: D(8), amount: 70000, narration: 'POS' })], { name: 'b.pdf' });
   assert.deepEqual([two.added, two.joined], [0, 1]);
 });
+
+test('each month shows the balance it closed with', async () => {
+  const P = addMonths(M, -1), p = (n) => `${P}-${String(n).padStart(2, '0')}`, of = async (m) => (await s.ok('GET', `/api/balances?month=${m}`)).map((b) => [b.balance, b.date]);
+  await upload([row({ date: p(3), amount: 10000, balance: 90000 }), row({ date: p(20), amount: 20000, balance: 70000 }), row({ date: p(20), amount: 30000, balance: 40000 })]);
+  await sms(pnb({ amt: '100.00', d: D(9), ref: '600000000501' }), D(9));
+  assert.deepEqual(await of(P), [[40000, p(20)]]);
+  assert.deepEqual(await of(M), [[500000, D(9)]]);
+  assert.deepEqual(await of(addMonths(P, -1)), []);
+  assert.deepEqual((await s.ok('GET', '/api/base')).accounts[0].balance, { id: (await s.ok('GET', '/api/base')).accounts[0].id, balance: 500000, date: D(9) });
+  assert.equal((await s.call('GET', '/api/balances?month=abc')).status, 400);
+});

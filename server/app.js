@@ -5,12 +5,13 @@ import { login, logout, signUp, signedIn, forgot, reset, checkPassword, changePa
 import { takeMessage, takeStatement, answerAsk, splitFact, addByHand } from './ingest.js';
 import { summary, toDoCounts, withCounted } from './summary.js';
 import { listDues, addDue, payDue, undoPay, reopenDue, listSplits, saveSplit, matchSplits, markSplit, unmarkSplit, remindersFor } from './dues.js';
+import { balances } from './balance.js';
 import { publicKey, push, dailyReminders, goodEndpoint } from './push.js';
 import { mailReady, sendMail } from './mail.js';
 import { payeeKeys } from '../shared/labels.js';
 import { GROUPS } from '../shared/categories.js';
 import { isTheme } from '../shared/themes.js';
-import { findDate, addDays, indiaNow } from '../shared/dates.js';
+import { findDate, addDays, indiaNow, daysInMonth } from '../shared/dates.js';
 
 // ---- Small checks for everything that comes in ----
 const bad = (m, status = 400) => Object.assign(new Error(m), { status });
@@ -90,7 +91,7 @@ export function createApp(getDb, { send } = {}) {
       db.query("select value from settings where key = 'theme'"),
       db.query('select a.*, (select count(*) from entries e where e.account_id = a.id)::int as payments from accounts a order by created_at'),
       db.query('select * from categories order by sort, name'), toDoCounts(db), db.query('select month from closed_months'),
-      db.query(`select distinct on (e.account_id) e.account_id as id, f.balance, f.date from facts f join entries e on e.id = f.entry_id where f.balance is not null and e.account_id is not null order by e.account_id, f.date desc, f.time desc nulls last, f.created_at desc`),
+      balances(db),
     ]);
     return { email: req.email, accounts: accounts.map((a) => ({ ...a, balance: bal.find((b) => b.id === a.id) || null })), categories, groups: GROUPS, todo, closed: closed.map((c) => c.month), theme: isTheme(look[0]?.value) ? look[0].value : 'classic', today: indiaNow().date };
   });
@@ -100,6 +101,8 @@ export function createApp(getDb, { send } = {}) {
     await db.query("insert into settings (key, value) values ('theme', $1::jsonb) on conflict (key) do update set value = excluded.value", [JSON.stringify(req.body.theme)]);
     return { ok: true };
   });
+  // What each account held at the end of a month, or by now for this month.
+  get('/balances', (db, req) => { const m = month(req.query.month); return balances(db, `${m}-${daysInMonth(m)}`); });
   get('/summary', (db, req) => summary(db, { month: req.query.month ? month(req.query.month) : null, off: hidden(req) }));
 
   // ---- Payments ----
