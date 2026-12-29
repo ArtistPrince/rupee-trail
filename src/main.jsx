@@ -18,6 +18,8 @@ import { Match } from './Match.jsx';
 import { Upload } from './Upload.jsx';
 import { Settings, IPhone, Themes } from './Settings.jsx';
 import { ready } from './heroes.jsx';
+import { useFresh, monthBefore } from './fresh.js';
+import { Pull } from './Pull.jsx';
 
 /** Puts a look on the whole app, and on the strip around the phone's clock. */
 function wear(id) {
@@ -80,7 +82,7 @@ function Tabs({ path, children }) {
 function Inside() {
   const { path, query } = useRoute();
   const [base, setBase] = useState(null), [error, setError] = useState(null), [look, setLook] = useState(() => document.documentElement.dataset.theme || 'classic'), [version, setVersion] = useState(0), [toast, setToast] = useState(null);
-  const [off, keepOff] = useState(() => saved('off', [])), [month, setMonth] = useState(() => indiaNow().date.slice(0, 7));
+  const [off, keepOff] = useState(() => saved('off', [])), [month, setMonth] = useState(() => monthBefore() || indiaNow().date.slice(0, 7));
   const changed = useCallback(() => setVersion((v) => v + 1), []);
   const say = useCallback((text, act) => setToast({ text, act, id: Math.random() }), []);
   const setOff = useCallback((v) => { keepOff(v); localStorage.setItem('off', JSON.stringify(v)); }, []);
@@ -88,8 +90,7 @@ function Inside() {
   // The look can also be changed from another device.
   useEffect(() => { let live = true; if (base?.theme && base.theme !== look) ready(base.theme).then(() => live && setLook(base.theme), () => {}); return () => { live = false; }; }, [base?.theme]); // eslint-disable-line
   useEffect(() => wear(look), [look]);
-  // New bank messages may have arrived while the app was in the background.
-  useEffect(() => { let last = Date.now(); const f = () => { if (!document.hidden && Date.now() - last > 20000) { last = Date.now(); changed(); } }; document.addEventListener('visibilitychange', f); return () => document.removeEventListener('visibilitychange', f); }, [changed]);
+  const refresh = useFresh({ path, month, changed, say });
   useEffect(() => { if (!toast) return undefined; const t = setTimeout(() => setToast(null), toast.act ? 6500 : 3800); return () => clearTimeout(t); }, [toast]);
   const live = useMemo(() => (base ? off.filter((x) => base.accounts.some((a) => a.id === x)) : off), [off, base]);
   const value = useMemo(() => ({ base, off: live, setOff, month, setMonth, version, changed, say, look, setLook }), [base, live, setOff, month, version, changed, say, look]);
@@ -97,7 +98,7 @@ function Inside() {
   const [, one, two] = path.split('/'), waiting = waitingFor(base);
   const screen = { '': <Home />, payments: <Payments query={query} />, calendar: <Calendar />, banks: two ? <Bank key={two} id={two} /> : <Banks />, dues: <Dues splitId={two} />, label: <Label />, match: <Match />, upload: <Upload />, settings: <Settings />, themes: <Themes />, iphone: <IPhone /> }[one] || <div className="main"><div className="card empty"><b>There is nothing at this address</b><Link className="btn go" to="/">Go home</Link></div></div>;
   const here = (to) => (to === '/' ? path === '/' : path.startsWith(to) || (to === '/settings' && path === '/themes')) || undefined;
-  return <App.Provider value={value}><div className="frame">
+  return <App.Provider value={value}><Pull refresh={refresh} /><div className="frame">
     <nav className="nav" aria-label="Main"><div className="brand"><img src="/icon-192.png" alt="" /><span>My Expense Diary</span></div><Tabs path={path}>{NAV.map(([to, i, t, c]) => <Link key={to} to={to} aria-current={here(to) && 'page'} style={{ '--tab': c }}><Icon name={i} /><span>{t}</span>{to === '/' && waiting > 0 && <span className="dot only-phone" aria-label={`${waiting} to look at`}>{waiting > 99 ? '99+' : waiting}</span>}</Link>)}{MORE.map(([to, i, t]) => <Link key={to} to={to} aria-current={here(to) && 'page'}><Icon name={i} /><span>{t}</span>{to === '/label' && waiting > 0 && <span className="dot">{waiting > 99 ? '99+' : waiting}</span>}</Link>)}</Tabs></nav>
     <main key={one}>{screen}</main>
     {toast && <div className="toast" role="status" key={toast.id}><span>{toast.text}</span>{toast.act && <button onClick={() => { toast.act.run(); setToast(null); }}>{toast.act.text}</button>}</div>}
