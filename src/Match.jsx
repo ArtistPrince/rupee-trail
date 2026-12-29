@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { rupees } from '../shared/money.js';
 import { dayName, addMonths } from '../shared/dates.js';
 import { findPayments } from '../shared/find.js';
+import { byPerson } from '../shared/dues.js';
 import { useApp, useLoad, useAction, api, Seg, Loading, BankFilter, Top, offQuery, Icon } from './lib.jsx';
 import { MonthPick } from './Home.jsx';
 
@@ -65,17 +66,16 @@ export function Match({ query }) {
   const list = once([...(now || []), ...(old || []), ...(wanted ? [wanted, ...(came || []).filter((e) => e.date >= wanted.date)] : [])]), usable = (e) => e.remaining > 0 && e.bucket !== 'none';
   const ins = list.filter((e) => e.direction === 'in' && usable(e) && !e.split_of).sort((a, b) => (wanted ? (b.remaining === wanted.remaining) - (a.remaining === wanted.remaining) : 0) || (a.date < b.date ? 1 : a.date > b.date ? -1 : 0)), outs = (find ? all || [] : list).filter((e) => e.direction === 'out' && usable(e));
   // Dues are never tied to a month: whatever is still open can be cleared.
-  const open = (owed?.dues || []).filter((d) => d.status === 'open').map((d) => ({ ...d, label: d.person, payee: d.entry_label, remaining: d.left })), dues = findPayments(open, find, base.categories);
+  const open = byPerson(owed?.dues || []).map((d) => ({ ...d, label: d.person, payee: d.list.map((x) => x.entry_label).filter(Boolean).join(', '), note: d.list.map((x) => x.note).filter(Boolean).join(', '), amount: d.left, remaining: d.left })), dues = findPayments(open, find, base.categories);
   const dayYear = (d) => `${dayName(d)}${d.slice(0, 4) === base.today.slice(0, 4) ? '' : ` ${d.slice(0, 4)}`}`;
   const join = async (inn, to) => {
     if (busy || !inn) return;
     if (to.startsWith('cat:')) { const c = base.categories.find((x) => x.id === to.slice(4)); if (await run(() => api('PATCH', `/entries/${inn.id}`, { category_id: c.id }))) { say(['flat', 'normal', 'extra', 'invest'].includes(c.grp) ? `Taken out of Earnings. It lowers ${c.name} instead.` : `Moved to ${c.name}.`); setHeld(null); } return; }
     if (to.startsWith('due:')) {
-      const d = open.find((x) => x.id === to.slice(4)); if (!d) return;
-      const r = await run(() => api('POST', `/dues/${d.id}/clear`, { entry_id: inn.id })); if (!r) return;
+      const d = open.find((x) => x.key === to.slice(4)); if (!d) return;
+      const r = await run(() => api('POST', '/dues/clear', { ids: d.ids, entry_id: inn.id })); if (!r) return;
       setHeld(null); setBoom({ a: inn.remaining, b: d.left, left: d.left - inn.remaining }); setTimeout(() => setBoom(null), 1700);
-      // Reopening forgets every part already paid, so it is offered only when there were none.
-      say(r.left ? `${rupees(r.left)} is still due from ${d.person}.` : `${d.person}'s due is cleared.`, d.paid ? undefined : { text: 'Undo', run: () => run(() => api('POST', `/dues/${d.id}/reopen`), 'The due is open again.') });
+      say(r.left ? `${rupees(r.left)} is still due from ${d.person}.` : `${d.person}'s due is cleared.`, { text: 'Undo', run: () => run(() => api('POST', '/dues/undo', { payments: r.payments }), 'The due is open again.') });
       return;
     }
     const o = outs.find((e) => e.id === to); if (!o) return;
@@ -89,7 +89,7 @@ export function Match({ query }) {
   // Closest amounts first once something is picked up, then closest dates.
   const sorted = find ? findPayments(outs, find, base.categories) : [...outs].sort((a, b) => (b.id === want) - (a.id === want) || (inn && !drag ? (b.remaining === inn.remaining) - (a.remaining === inn.remaining) : 0) || (a.date < b.date ? 1 : -1));
   const result = (total) => { if (!inn) return null; const left = total - inn.remaining; return <span className={left === 0 ? 'zero' : ''}>{left === 0 ? 'Cancels to ₹0' : left > 0 ? `Leaves ${rupees(left)}` : `Leaves ${rupees(-left)} in`}</span>; };
-  const dueRows = <section className="rows" style={{ marginBottom: 12 }}>{dues.map((d) => <button key={d.id} data-drop={`due:${d.id}`} className="row target" style={{ '--c': 'var(--due-fill)' }} onClick={() => (held ? join(ins.find((x) => x.id === held), `due:${d.id}`) : say('Choose the money in first, then tap the due.'))}><div className="badge">🤝</div><div style={{ minWidth: 0 }}><b>{d.person} owes you</b><small><span>Given {dayYear(d.given_on)}{d.entry_label && d.entry_label !== d.person ? ` for ${d.entry_label}` : ''}</span>{result(d.left)}</small></div><div className="amt num due">{rupees(d.left)}</div></button>)}</section>;
+  const dueRows = <section className="rows" style={{ marginBottom: 12 }}>{dues.map((d) => <button key={d.key} data-drop={`due:${d.key}`} className="row target" style={{ '--c': 'var(--due-fill)' }} onClick={() => (held ? join(ins.find((x) => x.id === held), `due:${d.key}`) : say('Choose the money in first, then tap the due.'))}><div className="badge">🤝</div><div style={{ minWidth: 0 }}><b>{d.person} owes you</b><small><span>{d.list.length > 1 ? `${d.list.length} dues since ${dayYear(d.given_on)}` : `Given ${dayYear(d.given_on)}${d.payee && d.payee !== d.person ? ` for ${d.payee}` : ''}`}</span>{result(d.left)}</small></div><div className="amt num due">{rupees(d.left)}</div></button>)}</section>;
   return <div className="main">
     <Top title="Cancel out" back="/payments" sub="For money you received and passed on, or a friend's share." />
     <BankFilter />

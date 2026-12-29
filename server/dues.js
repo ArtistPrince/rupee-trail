@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { addDays, addMonths, daysInMonth, indiaNow, dayName, monthName } from '../shared/dates.js';
 import { rupees } from '../shared/money.js';
 import { comparePayees, payeeKeys } from '../shared/labels.js';
+import { personKey } from '../shared/dues.js';
 
 const bad = (m, status = 400) => Object.assign(new Error(m), { status });
 
@@ -15,9 +16,11 @@ export async function listDues(db) {
   const since = open.map((d) => d.given_on).sort()[0];
   const incoming = since ? await db.query(`select e.id, e.date, e.amount, e.label, e.payee, e.vpa from entries e where e.direction = 'in' and e.status = 'ok' and e.date >= $1
     and not exists (select 1 from due_payments p where p.entry_id = e.id) and not exists (select 1 from offsets o where o.in_id = e.id) and not exists (select 1 from split_payments s where s.entry_id = e.id) order by e.date desc limit 300`, [since]) : [];
+  const total = new Map(), first = new Map();
+  for (const d of open) { const k = personKey(d.person); total.set(k, (total.get(k) || 0) + Number(d.amount) - Number(d.paid)); if (!first.has(k) || d.given_on < first.get(k)) first.set(k, d.given_on); }
   return dues.map((d) => {
-    const left = Number(d.amount) - Number(d.paid);
-    const match = d.status === 'open' ? incoming.find((e) => e.date >= d.given_on && Number(e.amount) <= left && samePerson(d.person, e)) : null;
+    const left = Number(d.amount) - Number(d.paid), k = personKey(d.person);
+    const match = d.status === 'open' ? incoming.find((e) => e.date >= first.get(k) && Number(e.amount) <= total.get(k) && samePerson(d.person, e)) : null;
     return { ...d, amount: Number(d.amount), paid: Number(d.paid), left, match: match ? { id: match.id, date: match.date, amount: Number(match.amount), label: match.label || match.payee } : null };
   });
 }
@@ -38,12 +41,13 @@ export async function addDue(db, b) {
   return { id };
 }
 
-/** Clears a due, wholly or in part. With an entry, that money leaves Earnings and cancels against the due. */
-export async function payDue(db, id, { entry_id, amount } = {}) {
+/** Clears one due, or all of one person's, oldest first. With an entry, that money leaves Earnings and cancels against them. */
+export async function payDue(db, ids, { entry_id, amount } = {}) {
   return db.tx(async (t) => {
-    const [d] = await t.query("select d.*, coalesce((select sum(amount) from due_payments p where p.due_id = d.id), 0)::bigint as paid from dues d where id = $1 and status = 'open'", [id]);
-    if (!d) throw bad('This due is already closed.');
-    const left = Number(d.amount) - Number(d.paid);
+    const dues = await t.query("select d.*, coalesce((select sum(amount) from due_payments p where p.due_id = d.id), 0)::bigint as paid from dues d where id = any($1::uuid[]) and status = 'open' order by d.given_on, d.created_at", [[ids].flat()]);
+    if (!dues.length) throw bad('This due is already closed.');
+    if (new Set(dues.map((d) => personKey(d.person))).size > 1) throw bad('Choose the dues of one person.');
+    const left = dues.reduce((n, d) => n + Number(d.amount) - Number(d.paid), 0);
     let take = amount || left, on = indiaNow().date;
     if (entry_id) {
       const [e] = await t.query("select e.*, coalesce((select sum(amount) from due_payments p where p.entry_id = e.id), 0)::bigint + coalesce((select sum(amount) from offsets o where o.in_id = e.id), 0)::bigint as used from entries e where id = $1 and direction = 'in'", [entry_id]);
@@ -52,10 +56,24 @@ export async function payDue(db, id, { entry_id, amount } = {}) {
     }
     take = Math.min(take, left);
     if (take <= 0) throw bad('That money has already been used for something else.');
-    await t.query('insert into due_payments (id, due_id, entry_id, amount, paid_on) values ($1,$2,$3,$4,$5)', [randomUUID(), id, entry_id || null, take, on]);
-    if (take === left) await t.query("update dues set status = 'cleared', cleared_on = $2 where id = $1", [id, on]);
-    return { ok: true, left: left - take };
+    const payments = []; let rest = take;
+    for (const d of dues) {
+      const owed = Number(d.amount) - Number(d.paid), part = Math.min(owed, rest);
+      if (part <= 0) continue;
+      const pay = randomUUID(); payments.push(pay); rest -= part;
+      await t.query('insert into due_payments (id, due_id, entry_id, amount, paid_on) values ($1,$2,$3,$4,$5)', [pay, d.id, entry_id || null, part, on]);
+      if (part === owed) await t.query("update dues set status = 'cleared', cleared_on = $2 where id = $1", [d.id, on]);
+    }
+    return { ok: true, left: left - take, payments };
   });
+}
+/** Takes back exactly these payments, and leaves any earlier ones. */
+export async function undoPay(db, payments) {
+  await db.tx(async (t) => {
+    const gone = await t.query('delete from due_payments where id = any($1::uuid[]) returning due_id', [payments]);
+    await t.query("update dues set status = 'open', cleared_on = null where id = any($1::uuid[]) and status = 'cleared'", [gone.map((g) => g.due_id)]);
+  });
+  return { ok: true };
 }
 export async function reopenDue(db, id) {
   await db.tx(async (t) => {
@@ -171,7 +189,7 @@ export async function remindersFor(db, today = indiaNow().date) {
   }
   const month = today.slice(0, 7);
   if (dues.length && Number(today.slice(8)) <= 7) {
-    const total = dues.reduce((s, d) => s + d.left, 0), people = new Set(dues.map((d) => d.person)).size;
+    const total = dues.reduce((s, d) => s + d.left, 0), people = new Set(dues.map((d) => personKey(d.person))).size;
     out.push({ key: `dues-month:${month}`, title: `${rupees(total)} is still to come back`, body: `From ${people} ${people === 1 ? 'person' : 'people'}. Open Dues to see who.`, url: '/dues' });
   }
   const ending = Number(today.slice(8)) === daysInMonth(month) ? month : Number(today.slice(8)) <= 7 ? addMonths(month, -1) : null;

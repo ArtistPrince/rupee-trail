@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { rupees, toPaise } from '../shared/money.js';
 import { dayName, dayNumber, monthName } from '../shared/dates.js';
+import { byPerson } from '../shared/dues.js';
 import { useApp, useLoad, useAction, api, go, Icon, Tick, Waves, Count, Sheet, Loading, Amount, Top } from './lib.jsx';
 import { DueForm } from './Payments.jsx';
 
@@ -21,43 +22,54 @@ export function Dues({ splitId }) {
 }
 
 function Friends({ dues, add }) {
-  const open = dues.filter((d) => d.status === 'open'), done = dues.filter((d) => d.status === 'cleared');
+  const open = byPerson(dues), done = dues.filter((d) => d.status === 'cleared');
   return <div className="main rise" style={{ padding: 0, margin: 0, maxWidth: 'none' }}>
-    <section className="duehero"><Waves ink="#241500" /><div style={{ fontWeight: 600 }}>Still to come back to you</div><div className="big num"><Count value={open.reduce((n, d) => n + d.left, 0)} /></div><div>{open.length ? `From ${new Set(open.map((d) => d.person)).size === 1 ? '1 person' : `${new Set(open.map((d) => d.person)).size} people`}. None of it counts as your spending.` : 'Nobody owes you anything right now.'}</div></section>
-    {open.map((d) => <Due key={d.id} d={d} />)}
+    <section className="duehero"><Waves ink="#241500" /><div style={{ fontWeight: 600 }}>Still to come back to you</div><div className="big num"><Count value={open.reduce((n, d) => n + d.left, 0)} /></div><div>{open.length ? `From ${open.length === 1 ? '1 person' : `${open.length} people`}. None of it counts as your spending.` : 'Nobody owes you anything right now.'}</div></section>
+    {open.map((p) => <Owes key={p.key} p={p} />)}
     {!open.length && <div className="card empty"><b>Lent someone money?</b><span>Open that payment and choose "Someone owes me for this", or add one here.</span><button className="btn go" onClick={add}>Add a due</button></div>}
-    {done.length > 0 && <><h2 style={{ marginTop: 6 }}>Cleared</h2>{done.slice(0, 30).map((d) => <Due key={d.id} d={d} />)}</>}
+    {done.length > 0 && <><h2 style={{ marginTop: 6 }}>Cleared</h2>{done.slice(0, 30).map((d) => <Cleared key={d.id} d={d} />)}</>}
   </div>;
 }
 function when(d, today) { const n = dayNumber(d) - dayNumber(today); return n < 0 ? `was due ${dayName(d)}` : n === 0 ? 'due today' : n === 1 ? 'due tomorrow' : `due ${dayName(d)}`; }
 
-function Due({ d }) {
-  const { base } = useApp(), [run, busy] = useAction(), [how, setHow] = useState(null);
-  const cleared = d.status === 'cleared';
-  return <article className={`duecard ${cleared ? 'cleared' : ''}`}>
-    <div className="line"><h2>{d.person}</h2><span className={`num ${cleared ? 'in' : 'due'}`}>{cleared ? <>✓ {rupees(d.amount)}</> : rupees(d.left)}</span></div>
-    <p className="soft small">Given on {dayName(d.given_on)}{d.entry_label && d.entry_label !== d.person ? ` for ${d.entry_label}` : ''}{cleared ? `, back on ${dayName(d.cleared_on)}` : d.due_on ? `, ${when(d.due_on, base.today)}` : ''}.{d.paid > 0 && !cleared ? ` ${rupees(d.paid)} of ${rupees(d.amount)} is already back.` : ''}{d.note ? ` ${d.note}` : ''}</p>
-    {cleared ? <button className="textbtn" disabled={busy} onClick={() => run(() => api('POST', `/dues/${d.id}/reopen`), 'Open again.')}>Reopen this due</button> : <>
-      {d.match && <div className="note in">{rupees(d.match.amount)} came from {d.match.label} on {dayName(d.match.date)}. <button className="btn in wide" style={{ marginTop: 10, background: 'var(--in)', color: 'var(--card)' }} disabled={busy} onClick={() => run(() => api('POST', `/dues/${d.id}/clear`, { entry_id: d.match.id }), (r) => cleared || r)}>Yes, clear this due</button></div>}
-      <div className="btnrow"><button className="btn due" onClick={() => setHow('clear')}>Due cleared</button><button className="btn" onClick={() => setHow('edit')}>Change</button></div></>}
-    {how === 'clear' && <ClearSheet d={d} onClose={() => setHow(null)} />}
-    {how === 'edit' && <EditDue d={d} onClose={() => setHow(null)} />}
+const given = (d) => `${dayName(d.given_on)}${d.entry_label && d.entry_label !== d.person ? ` for ${d.entry_label}` : ''}`;
+function Cleared({ d }) {
+  const [run, busy] = useAction();
+  return <article className="duecard cleared">
+    <div className="line"><h2>{d.person}</h2><span className="num in">✓ {rupees(d.amount)}</span></div>
+    <p className="soft small">Given on {given(d)}, back on {dayName(d.cleared_on)}.{d.note ? ` ${d.note}` : ''}</p>
+    <button className="textbtn" disabled={busy} onClick={() => run(() => api('POST', `/dues/${d.id}/reopen`), 'Open again.')}>Reopen this due</button>
   </article>;
 }
+/** Everything one person owes, on one card. */
+function Owes({ p }) {
+  const { base, say } = useApp(), [run, busy] = useAction(), [clear, setClear] = useState(false), [edit, setEdit] = useState(null), many = p.list.length > 1;
+  const about = (d) => `${d.due_on ? `, ${when(d.due_on, base.today)}` : ''}.${d.paid > 0 ? ` ${rupees(d.paid)} of ${rupees(d.amount)} is already back.` : ''}${d.note ? ` ${d.note}` : ''}`;
+  return <article className="duecard">
+    <div className="line"><h2>{p.person}</h2><span className="num due">{rupees(p.left)}</span></div>
+    {many ? p.list.map((d) => <div key={d.id} className="note" style={{ display: 'flex', justifyContent: 'space-between', gap: 12, alignItems: 'center' }}><span style={{ minWidth: 0, overflowWrap: 'anywhere' }}><b className="num">{rupees(d.left)}</b><br /><span className="soft small">Given on {given(d)}{about(d)}</span></span><button className="textbtn" onClick={() => setEdit(d)}>Change</button></div>)
+      : <p className="soft small">Given on {given(p.list[0])}{about(p.list[0])}</p>}
+    {p.match && <div className="note in">{rupees(p.match.amount)} came from {p.match.label} on {dayName(p.match.date)}. <button className="btn in wide" style={{ marginTop: 10, background: 'var(--in)', color: 'var(--card)' }} disabled={busy} onClick={async () => { const r = await run(() => api('POST', '/dues/clear', { ids: p.ids, entry_id: p.match.id })); if (r) said(say, run, p, r); }}>{p.match.amount < p.left ? 'Yes, take it off this due' : 'Yes, clear this due'}</button></div>}
+    <div className="btnrow"><button className="btn due" onClick={() => setClear(true)}>Due cleared</button>{!many && <button className="btn" onClick={() => setEdit(p.list[0])}>Change</button>}</div>
+    {clear && <ClearSheet p={p} onClose={() => setClear(false)} />}
+    {edit && <EditDue d={edit} onClose={() => setEdit(null)} />}
+  </article>;
+}
+const said = (say, run, p, r) => say(r.left ? `${rupees(r.left)} is still due.` : `${p.person}'s due is cleared.`, { text: 'Undo', run: () => run(() => api('POST', '/dues/undo', { payments: r.payments }), 'The due is open again.') });
 
 /** Choosing which money in was theirs is what makes the old due and the new payment cancel. */
-export function PickMoneyIn({ since, near, choose, busy }) {
-  const { data, error } = useLoad(`/entries?direction=in&month=${since.slice(0, 7)}`), next = useLoad('/entries?direction=in&month=' + near.slice(0, 7));
-  if (!data || !next.data) return <Loading error={error} />;
-  const list = [...new Map([...next.data, ...data].map((e) => [e.id, e])).values()].filter((e) => e.date >= since && e.remaining > 0 && !e.due_from && !e.split_of);
+export function PickMoneyIn({ since, choose, busy }) {
+  const { data, error } = useLoad('/entries?direction=in');
+  if (!data) return <Loading error={error} />;
+  const list = data.filter((e) => e.date >= since && e.remaining > 0 && !e.due_from && !e.split_of);
   return list.length ? <div className="rows">{list.map((e) => <button key={e.id} className="row" disabled={busy} style={{ '--c': 'var(--in-fill)' }} onClick={() => choose(e)}><div className="badge">💰</div><div><b>{e.label || e.vpa || 'No name'}</b><small>{dayName(e.date)}</small></div><div className="amt num in">+{rupees(e.remaining)}</div></button>)}</div> : <p className="soft small">No money has come in since then. It may arrive with your next message or statement.</p>;
 }
-function ClearSheet({ d, onClose }) {
-  const { base, say } = useApp(), [run, busy] = useAction(), [part, setPart] = useState(String(d.left / 100));
-  const done = (r) => { if (r) { say(r.left ? `${rupees(r.left)} is still due.` : `${d.person}'s due is cleared. Both sides cancel.`); onClose(); } };
-  return <Sheet title={`Clear ${d.person}'s due`} onClose={onClose}>
-    <div><h3 style={{ marginBottom: 4 }}>Which payment was it?</h3><p className="soft small" style={{ marginBottom: 12 }}>The payment you choose stops counting as earning and cancels against this due.</p><PickMoneyIn since={d.given_on} near={base.today} busy={busy} choose={(e) => run(() => api('POST', `/dues/${d.id}/clear`, { entry_id: e.id })).then(done)} /></div>
-    <form className="card form" onSubmit={(e) => { e.preventDefault(); run(() => api('POST', `/dues/${d.id}/clear`, { amount: toPaise(part) })).then(done); }}><h3>Paid in cash, or another way?</h3><label className="field"><span>Amount</span><Amount value={part} set={setPart} /></label><button className="btn go" disabled={busy}>Mark as paid</button></form>
+function ClearSheet({ p, onClose }) {
+  const { say } = useApp(), [run, busy] = useAction(), [part, setPart] = useState(String(p.left / 100));
+  const pay = async (how) => { const r = await run(() => api('POST', '/dues/clear', { ids: p.ids, ...how })); if (r) { said(say, run, p, r); onClose(); } };
+  return <Sheet title={`Clear ${p.person}'s due`} onClose={onClose}>
+    <div><h3 style={{ marginBottom: 4 }}>Which payment was it?</h3><p className="soft small" style={{ marginBottom: 12 }}>The payment you choose stops counting as earning and cancels against this due{p.list.length > 1 ? ', oldest part first' : ''}.</p><PickMoneyIn since={p.given_on} busy={busy} choose={(e) => pay({ entry_id: e.id })} /></div>
+    <form className="card form" onSubmit={(e) => { e.preventDefault(); pay({ amount: toPaise(part) }); }}><h3>Paid in cash, or another way?</h3><label className="field"><span>Amount</span><Amount value={part} set={setPart} /></label><button className="btn go" disabled={busy}>Mark as paid</button></form>
   </Sheet>;
 }
 function EditDue({ d, onClose }) {
@@ -83,7 +95,7 @@ function MemberSheet({ m, s, month, today, onClose }) {
   const [run, busy] = useAction(), p = m.paid[month], name = monthName(month);
   const act = (f, msg) => run(f, msg).then((r) => r && onClose());
   return <Sheet title={`${m.name}, ${name}`} onClose={onClose}>{p ? <><p>{p.entry_id ? `${rupees(p.amount)} came from ${p.label || 'this person'} on ${dayName(p.date)}.` : 'You marked this as paid.'}</p><button className="btn wide" disabled={busy} onClick={() => act(() => api('DELETE', `/members/${m.id}/paid/${month}`), 'Unticked. That payment will not be matched to them again.')}>This is wrong, untick it</button></> : <>
-    <div><h3 style={{ marginBottom: 4 }}>Did one of these come from {m.name}?</h3><p className="soft small" style={{ marginBottom: 12 }}>Your choice is remembered, so the same name or UPI ID is matched by itself next month.</p><PickMoneyIn since={`${month}-01`} near={today} busy={busy} choose={(e) => act(() => api('POST', `/members/${m.id}/paid`, { month, entry_id: e.id }), `${m.name} is ticked for ${name}.`)} /></div>
+    <div><h3 style={{ marginBottom: 4 }}>Did one of these come from {m.name}?</h3><p className="soft small" style={{ marginBottom: 12 }}>Your choice is remembered, so the same name or UPI ID is matched by itself next month.</p><PickMoneyIn since={`${month}-01`} busy={busy} choose={(e) => act(() => api('POST', `/members/${m.id}/paid`, { month, entry_id: e.id }), `${m.name} is ticked for ${name}.`)} /></div>
     <button className="btn go wide" disabled={busy} onClick={() => act(() => api('POST', `/members/${m.id}/paid`, { month }), `${m.name} is ticked for ${name}.`)}>Paid in cash, or another way</button></>}
   </Sheet>;
 }

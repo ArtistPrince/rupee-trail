@@ -4,7 +4,7 @@ import { insertMany, spaceOf } from './db.js';
 import { login, logout, signUp, signedIn, forgot, reset, checkPassword, changePassword, newPhoneKey, phoneKey, sha } from './auth.js';
 import { takeMessage, takeStatement, answerAsk, splitFact, addByHand } from './ingest.js';
 import { summary, toDoCounts, withCounted } from './summary.js';
-import { listDues, addDue, payDue, reopenDue, listSplits, saveSplit, matchSplits, markSplit, unmarkSplit, remindersFor } from './dues.js';
+import { listDues, addDue, payDue, undoPay, reopenDue, listSplits, saveSplit, matchSplits, markSplit, unmarkSplit, remindersFor } from './dues.js';
 import { publicKey, push, dailyReminders, goodEndpoint } from './push.js';
 import { mailReady, sendMail } from './mail.js';
 import { payeeKeys } from '../shared/labels.js';
@@ -263,6 +263,9 @@ export function createApp(getDb, { send } = {}) {
   post('/dues', (db, req) => { const b = req.body || {}; return addDue(db, { person: need(b.person, "the person's name", 60), amount: b.amount ? paise(b.amount) : null, given_on: b.given_on ? date(b.given_on) : null, due_on: b.due_on ? date(b.due_on) : null, note: text(b.note, 200), entry_id: b.entry_id ? id(b.entry_id) : null }); });
   patch('/dues/:id', async (db, req) => { const b = req.body || {}; await db.query('update dues set person = coalesce($2, person), due_on = $3, note = $4 where id = $1', [id(req.params.id), text(b.person, 60), b.due_on ? date(b.due_on) : null, text(b.note, 200)]); return { ok: true }; });
   post('/dues/:id/clear', (db, req) => payDue(db, id(req.params.id), { entry_id: req.body?.entry_id ? id(req.body.entry_id) : null, amount: req.body?.amount ? paise(req.body.amount) : null }));
+  const few = (l) => { if (!Array.isArray(l) || !l.length || l.length > 200) throw bad('Choose a due.'); return l.map(id); };
+  post('/dues/clear', (db, req) => payDue(db, few(req.body?.ids), { entry_id: req.body?.entry_id ? id(req.body.entry_id) : null, amount: req.body?.amount ? paise(req.body.amount) : null }));
+  post('/dues/undo', (db, req) => undoPay(db, few(req.body?.payments)));
   post('/dues/:id/reopen', (db, req) => reopenDue(db, id(req.params.id)));
   // Giving up on a due makes it an ordinary expense again.
   del('/dues/:id', async (db, req) => { await db.query('delete from due_payments where due_id = $1', [id(req.params.id)]); await db.query("update dues set status = 'dropped' where id = $1", [req.params.id]); return { ok: true }; });

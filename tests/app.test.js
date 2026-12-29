@@ -288,3 +288,17 @@ test('the spending of each day adds up to the month', async () => {
   const r = await sum(), day = (d) => ['flat', 'normal', 'extra', 'unsorted'].reduce((n, k) => n + (d[k] || 0), 0);
   assert.equal(r.days.reduce((n, d) => n + day(d), 0), r.now.spent); assert.equal(day(r.days[2]), 47000); assert.equal(day(r.days[8]), 7500);
 });
+test('dues of one person are paid together, oldest first, and an undo takes back only that payment', async () => {
+  const a = (await s.ok('POST', '/api/dues', { person: 'Karan', amount: 70000, given_on: D(1) })).id, b = (await s.ok('POST', '/api/dues', { person: ' karan ', amount: 20000, given_on: D(2) })).id, c = (await s.ok('POST', '/api/dues', { person: 'Meena', amount: 5000, given_on: D(2) })).id;
+  const left = async () => { const { dues } = await s.ok('GET', '/api/dues'); return [a, b, c].map((i) => dues.find((d) => d.id === i).left); };
+  await sms(pnbIn({ amt: '900.00', d: D(4), ref: '600000000191', from: 'KARAN' }), D(4));
+  const { dues } = await s.ok('GET', '/api/dues'); assert.equal(dues.find((d) => d.id === a).match.amount, 90000, 'one payment for both is recognised');
+  assert.equal((await s.ok('POST', '/api/dues/clear', { ids: [a, b], amount: 10000 })).left, 80000);
+  assert.deepEqual(await left(), [60000, 20000, 5000]);
+  const r = await s.ok('POST', '/api/dues/clear', { ids: [b, a], entry_id: dues.find((d) => d.id === a).match.id });
+  assert.equal(r.left, 0); assert.deepEqual(await left(), [0, 0, 5000]);
+  await s.ok('POST', '/api/dues/undo', { payments: r.payments });
+  assert.deepEqual(await left(), [60000, 20000, 5000], 'the ₹100 paid earlier stays');
+  assert.equal((await s.call('POST', '/api/dues/clear', { ids: [a, c], amount: 100 })).status, 400);
+  assert.equal((await s.call('POST', '/api/dues/clear', { ids: [] })).status, 400);
+});

@@ -2,6 +2,7 @@ import { useDeferredValue, useState } from 'react';
 import { rupees, toPaise } from '../shared/money.js';
 import { dayName, monthName } from '../shared/dates.js';
 import { useApp, useLoad, useAction, api, go, Icon, Sheet, Switch, Seg, Loading, Amount, BankFilter, Top, Link, offQuery, accountName } from './lib.jsx';
+import { byPerson, personKey, samePeople } from '../shared/dues.js';
 import { MonthPick } from './Home.jsx';
 
 export function Row({ e, base, onOpen, showBank = true, day }) {
@@ -84,14 +85,17 @@ function EntryForm({ e, onClose }) {
 export function DueForm({ entry, onDone }) {
   const { base } = useApp(), [run, busy] = useAction();
   const [person, setPerson] = useState(entry?.label || ''), [amount, setAmount] = useState(entry ? String(entry.remaining / 100) : ''), [on, setOn] = useState(''), [note, setNote] = useState(''), [given, setGiven] = useState(base.today);
+  const { data: owed } = useLoad('/dues'), near = samePeople(byPerson(owed?.dues || []), person), same = near.find((p) => p.key === personKey(person)), add = toPaise(amount) || 0;
   return <form className="form card" onSubmit={async (x) => { x.preventDefault(); const r = await run(() => api('POST', '/dues', { person, amount: toPaise(amount), due_on: on || null, note, given_on: given, entry_id: entry?.id })); if (r) onDone(); }}>
     <h3>{entry ? 'Who will pay this back?' : 'Money someone owes you'}</h3>
     <label className="field"><span>Name</span><input className="input" value={person} onChange={(x) => setPerson(x.target.value)} required maxLength={60} /></label>
+    {same ? <p className="note due">{same.person} already owes you {rupees(same.left)}. This will be merged with it{add ? `, so the total will be ${rupees(same.left + add)}` : ''}. If this is someone else, use a different name.</p>
+      : near.map((p) => <div key={p.key} className="note due" style={{ display: 'flex', justifyContent: 'space-between', gap: 12, alignItems: 'center' }}><span style={{ minWidth: 0, overflowWrap: 'anywhere' }}>{p.person} already owes you {rupees(p.left)}.</span><button type="button" className="textbtn" onClick={() => setPerson(p.person)}>Merge</button></div>)}
     <div className="pair"><label className="field"><span>Amount</span><Amount value={amount} set={setAmount} required /></label><label className="field"><span>Due date</span><input className="input" type="date" value={on} onChange={(x) => setOn(x.target.value)} /></label></div>
     {!entry && <label className="field"><span>Date you gave it</span><input className="input" type="date" value={given} max={base.today} onChange={(x) => setGiven(x.target.value)} required /></label>}
     {!entry && <label className="field"><span>Note</span><input className="input" value={note} onChange={(x) => setNote(x.target.value)} maxLength={200} /></label>}
     <p className="soft small">{entry ? 'This part leaves your spending and waits in Dues. ' : ''}With a due date, you get a reminder 3 days before and on the day.</p>
-    <div className="btnrow"><button className="btn go" disabled={busy}>Add to Dues</button><button type="button" className="btn" onClick={onDone}>Cancel</button></div>
+    <div className="btnrow"><button className="btn go" disabled={busy}>{same ? `Merge with ${same.person}'s due` : 'Add to Dues'}</button><button type="button" className="btn" onClick={onDone}>Cancel</button></div>
   </form>;
 }
 
