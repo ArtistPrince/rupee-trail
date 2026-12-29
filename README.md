@@ -55,6 +55,7 @@ To use your own database from your computer, put the values above in a file call
 | `src/` | the screens |
 | `server/` | the database, sign in, totals, dues and reminders |
 | `shared/` | reading messages and statements, automatic labels, matching repeats |
+| `android/` | the Android app, built with `node scripts/android.js` |
 | `api/` | the one function Vercel runs |
 | `tests/` | the checks, with made-up statements |
 
