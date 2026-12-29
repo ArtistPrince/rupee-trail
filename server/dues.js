@@ -3,13 +3,15 @@ import { addDays, addMonths, daysInMonth, indiaNow, dayName, monthName } from '.
 import { rupees } from '../shared/money.js';
 import { comparePayees, payeeKeys } from '../shared/labels.js';
 import { personKey } from '../shared/dues.js';
+import { listOwes } from './owes.js';
 
 const bad = (m, status = 400) => Object.assign(new Error(m), { status });
 
 // ---- Dues: money given to a friend that should come back ----
 
 export async function listDues(db) {
-  const dues = await db.query(`select d.*, e.label as entry_label, coalesce((select sum(amount) from due_payments p where p.due_id = d.id), 0)::bigint as paid
+  const dues = await db.query(`select d.*, e.label as entry_label, coalesce((select sum(amount) from due_payments p where p.due_id = d.id), 0)::bigint as paid,
+    coalesce((select sum(p.amount) from due_payments p join owe_payments o on o.due_payment_id = p.id where p.due_id = d.id), 0)::bigint as settled
     from dues d left join entries e on e.id = d.entry_id where d.status <> 'dropped' order by d.status desc, coalesce(d.due_on, '9999'), d.given_on desc`);
   const open = dues.filter((d) => d.status === 'open');
   // Money that arrived after the due and looks like it came from the same person.
@@ -21,7 +23,7 @@ export async function listDues(db) {
   return dues.map((d) => {
     const left = Number(d.amount) - Number(d.paid), k = personKey(d.person);
     const match = d.status === 'open' ? incoming.find((e) => e.date >= first.get(k) && Number(e.amount) <= total.get(k) && samePerson(d.person, e)) : null;
-    return { ...d, amount: Number(d.amount), paid: Number(d.paid), left, match: match ? { id: match.id, date: match.date, amount: Number(match.amount), label: match.label || match.payee } : null };
+    return { ...d, amount: Number(d.amount), paid: Number(d.paid), settled: Number(d.settled), left, match: match ? { id: match.id, date: match.date, amount: Number(match.amount), label: match.label || match.payee } : null };
   });
 }
 const samePerson = (person, e) => comparePayees({ payee: person }, { payee: e.label || e.payee, vpa: null }) === 'same' || comparePayees({ payee: person }, { payee: e.payee, vpa: e.vpa }) === 'same';
@@ -186,6 +188,11 @@ export async function remindersFor(db, today = indiaNow().date) {
     if (!d.due_on) continue;
     if (today >= addDays(d.due_on, -3) && today < d.due_on) out.push({ key: `due:${d.id}:${d.due_on}:before`, title: `${d.person} owes you ${rupees(d.left)}`, body: `It is due on ${dayName(d.due_on)}.`, url: '/dues' });
     else if (today >= d.due_on && today <= addDays(d.due_on, 7)) out.push({ key: `due:${d.id}:${d.due_on}:day`, title: `${rupees(d.left)} from ${d.person}`, body: `${today === d.due_on ? 'It is due today.' : `It was due on ${dayName(d.due_on)}.`} Mark it cleared once the money is in.`, url: '/dues' });
+  }
+  for (const o of await listOwes(db)) {
+    if (o.status !== 'open' || !o.due_on) continue;
+    if (today >= addDays(o.due_on, -3) && today < o.due_on) out.push({ key: `owe:${o.id}:${o.due_on}:before`, title: `You owe ${o.person} ${rupees(o.left)}`, body: `Pay it by ${dayName(o.due_on)}.`, url: '/dues/to' });
+    else if (today >= o.due_on && today <= addDays(o.due_on, 7)) out.push({ key: `owe:${o.id}:${o.due_on}:day`, title: `Pay ${o.person} ${rupees(o.left)}`, body: `${today === o.due_on ? 'It is due today.' : `It was due on ${dayName(o.due_on)}.`} Mark it paid once you have.`, url: '/dues/to' });
   }
   const month = today.slice(0, 7);
   if (dues.length && Number(today.slice(8)) <= 7) {

@@ -60,4 +60,11 @@ export const STEPS = [
   create table closed_months (month text primary key, closed_at timestamptz not null default now());
   create table unread (id uuid primary key, text text not null, text_hash text not null unique, bank text, created_at timestamptz not null default now());
   `,
+  // What you owe friends. A payment with a due_payment_id was set against what the same person owes you, and goes when that one goes.
+  `
+  create table owes (id uuid primary key, person text not null, amount bigint not null check (amount > 0), given_on text not null, due_on text, note text, created_at timestamptz not null default now());
+  create table owe_payments (id uuid primary key, owe_id uuid not null references owes(id) on delete cascade, entry_id uuid references entries(id) on delete set null,
+    due_payment_id uuid references due_payments(id) on delete cascade, amount bigint not null check (amount > 0), paid_on text not null, created_at timestamptz not null default now());
+  create index owe_payments_owe on owe_payments (owe_id);
+  `,
 ];

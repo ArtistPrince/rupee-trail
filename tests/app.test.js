@@ -349,3 +349,34 @@ test('stats add each month up day by day, and match the month itself', async () 
   assert.equal((await s.ok('GET', `/api/stats?from=${T}&to=${addMonths(T, 3)}`)).months.length, 1);
   assert.equal((await s.call('GET', `/api/stats?from=${addMonths(T, -12)}&to=${T}`)).status, 400);
 });
+
+test('what you owe a friend is settled against what they owe you, and undoing either side corrects both', async () => {
+  const due = (amount, d, person = 'Shwetank Mishra') => s.ok('POST', '/api/dues', { person, amount, given_on: d }).then((r) => r.id), owe = (amount, d, person = 'shwetank  mishra') => s.ok('POST', '/api/owes', { person, amount, given_on: d }).then((r) => r.id);
+  const see = async () => { const { dues, owes } = await s.ok('GET', '/api/dues'), f = (l, ids) => ids.map((i) => l.find((x) => x.id === i)).map((x) => x && [x.left, x.status, x.settled]); return [f(dues, [a, b]), f(owes, [x])]; };
+  // They owe more: yours is cleared, theirs goes down, oldest first.
+  const a = await due(60000, D(1)), b = await due(840000, D(2)), x = await owe(100000, D(3));
+  const r = await s.ok('POST', '/api/owes/settle', { owes: [x], dues: [b, a] });
+  assert.deepEqual([r.amount, r.youOwe, r.owedToYou], [100000, 0, 800000]);
+  const after = [[[0, 'cleared', 60000], [800000, 'open', 40000]], [[0, 'cleared', 100000]]], fresh = [[[60000, 'open', 0], [840000, 'open', 0]], [[100000, 'open', 0]]];
+  assert.deepEqual(await see(), after);
+  await s.ok('POST', '/api/owes/undo', { payments: r.payments }); assert.deepEqual(await see(), fresh);
+  await s.ok('POST', '/api/owes/settle', { owes: [x], dues: [a, b] }); await s.ok('POST', `/api/owes/${x}/reopen`); assert.deepEqual(await see(), fresh);
+  // Reopening only one of their dues gives back only its part.
+  await s.ok('POST', '/api/owes/settle', { owes: [x], dues: [a, b] }); await s.ok('POST', `/api/dues/${a}/reopen`);
+  assert.deepEqual(await see(), [[[60000, 'open', 0], [800000, 'open', 40000]], [[60000, 'open', 40000]]]);
+  await s.ok('DELETE', `/api/owes/${x}`); assert.deepEqual(await see(), [fresh[0], [undefined]]);
+  // You owe more: theirs is cleared and yours goes down.
+  const c = await due(5000, D(1), 'Neha'), y = await owe(20000, D(1), 'Neha');
+  assert.equal((await s.call('POST', '/api/owes/settle', { owes: [y], dues: [a] })).status, 400, 'two different people');
+  const q = await s.ok('POST', '/api/owes/settle', { owes: [y], dues: [c] }); assert.deepEqual([q.youOwe, q.owedToYou], [15000, 0]);
+  assert.equal((await s.call('POST', '/api/owes/settle', { owes: [y], dues: [c] })).status, 400, 'nothing left on their side');
+  // Paying the rest, part in cash and part with a payment that keeps counting as spending.
+  assert.equal((await s.ok('POST', '/api/owes/pay', { ids: [y], amount: 4000 })).left, 11000);
+  const { id } = await s.ok('POST', '/api/entries', { direction: 'out', amount: 11000, label: 'Neha', date: D(9) }), spent = (await sum()).now.spent;
+  const paid = await s.ok('POST', '/api/owes/pay', { ids: [y], entry_id: id }); assert.equal(paid.left, 0); assert.equal((await sum()).now.spent, spent);
+  await s.ok('POST', '/api/owes/undo', { payments: paid.payments });
+  assert.deepEqual((await s.ok('GET', '/api/dues')).owes.map((o) => [o.left, o.settled]), [[11000, 5000]]);
+  await s.ok('PATCH', `/api/owes/${y}`, { person: 'Neha K', due_on: '2027-01-20' });
+  assert.deepEqual((await remindersFor(s.db, '2027-01-17')).map((n) => n.title), ['You owe Neha K ₹110']);
+  await s.ok('POST', '/api/erase', { password: process.env.APP_PASSWORD }); assert.deepEqual((await s.ok('GET', '/api/dues')).owes, []);
+});

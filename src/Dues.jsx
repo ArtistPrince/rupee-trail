@@ -4,6 +4,7 @@ import { dayName, dayNumber, monthName } from '../shared/dates.js';
 import { byPerson } from '../shared/dues.js';
 import { useApp, useLoad, useAction, api, go, Icon, Tick, Waves, Count, Sheet, Loading, Amount, Top } from './lib.jsx';
 import { DueForm } from './Payments.jsx';
+import { ToFriends, OweForm, Settle } from './Owes.jsx';
 
 const initials = (n) => n.split(/\s+/).map((w) => w[0]).join('').slice(0, 2).toUpperCase();
 
@@ -11,45 +12,48 @@ export function Dues({ splitId }) {
   const { data, error } = useLoad('/dues');
   const [adding, setAdding] = useState(false), [editing, setEditing] = useState(null);
   if (!data) return <div className="main"><Top title="Dues" /><Loading error={error} /></div>;
-  const split = data.splits.find((s) => s.id === splitId);
+  const split = data.splits.find((s) => s.id === splitId), to = splitId === 'to';
   return <div className="main">
-    <Top title="Dues"><button className="icon" onClick={() => (split ? setEditing(split) : setAdding(true))} aria-label={split ? `Change ${split.name}` : 'Add a due'}><Icon name={split ? 'gear' : 'plus'} /></button></Top>
-    <div className="chips" role="tablist"><button className="chip" role="tab" aria-selected={!split} onClick={() => go('/dues')}>From friends</button>{data.splits.map((s) => <button key={s.id} className="chip" role="tab" aria-selected={s.id === splitId} onClick={() => go(`/dues/${s.id}`)}>{s.icon} {s.name}</button>)}<button className="chip" onClick={() => setEditing({})}>+ Shared bill</button></div>
-    {split ? <Split key={split.id} s={split} /> : <Friends dues={data.dues} add={() => setAdding(true)} />}
-    {adding && <Sheet title="Add a due" onClose={() => setAdding(false)}><DueForm onDone={() => setAdding(false)} /></Sheet>}
+    <Top title="Dues"><button className="icon" onClick={() => (split ? setEditing(split) : setAdding(true))} aria-label={split ? `Change ${split.name}` : to ? 'Add money you owe' : 'Add a due'}><Icon name={split ? 'gear' : 'plus'} /></button></Top>
+    <div className="chips" role="tablist"><button className="chip" role="tab" aria-selected={!split && !to} onClick={() => go('/dues')}>From friends</button><button className="chip" role="tab" aria-selected={to} onClick={() => go('/dues/to')}>To friends</button>{data.splits.map((s) => <button key={s.id} className="chip" role="tab" aria-selected={s.id === splitId} onClick={() => go(`/dues/${s.id}`)}>{s.icon} {s.name}</button>)}<button className="chip" onClick={() => setEditing({})}>+ Shared bill</button></div>
+    {split ? <Split key={split.id} s={split} /> : to ? <ToFriends owes={data.owes} dues={data.dues} add={() => setAdding(true)} /> : <Friends dues={data.dues} owes={data.owes} add={() => setAdding(true)} />}
+    {adding && to && <Sheet title="Money you owe" onClose={() => setAdding(false)}><OweForm onDone={() => setAdding(false)} /></Sheet>}
+    {adding && !to && <Sheet title="Add a due" onClose={() => setAdding(false)}><DueForm onDone={() => setAdding(false)} /></Sheet>}
     {editing && <SplitSheet s={editing} onClose={() => setEditing(null)} />}
   </div>;
 }
 
-function Friends({ dues, add }) {
-  const open = byPerson(dues), done = dues.filter((d) => d.status === 'cleared');
+function Friends({ dues, owes, add }) {
+  const open = byPerson(dues), mine = byPerson(owes), done = dues.filter((d) => d.status === 'cleared');
   return <div className="main rise" style={{ padding: 0, margin: 0, maxWidth: 'none' }}>
     <section className="duehero"><Waves ink="#241500" /><div style={{ fontWeight: 600 }}>Still to come back to you</div><div className="big num"><Count value={open.reduce((n, d) => n + d.left, 0)} /></div><div>{open.length ? `From ${open.length === 1 ? '1 person' : `${open.length} people`}. None of it counts as your spending.` : 'Nobody owes you anything right now.'}</div></section>
-    {open.map((p) => <Owes key={p.key} p={p} />)}
+    {open.map((p) => <Owes key={p.key} p={p} mine={mine.find((o) => o.key === p.key)} />)}
     {!open.length && <div className="card empty"><b>Lent someone money?</b><span>Open that payment and choose "Someone owes me for this", or add one here.</span><button className="btn go" onClick={add}>Add a due</button></div>}
     {done.length > 0 && <><h2 style={{ marginTop: 6 }}>Cleared</h2>{done.slice(0, 30).map((d) => <Cleared key={d.id} d={d} />)}</>}
   </div>;
 }
-function when(d, today) { const n = dayNumber(d) - dayNumber(today); return n < 0 ? `was due ${dayName(d)}` : n === 0 ? 'due today' : n === 1 ? 'due tomorrow' : `due ${dayName(d)}`; }
+export function when(d, today) { const n = dayNumber(d) - dayNumber(today); return n < 0 ? `was due ${dayName(d)}` : n === 0 ? 'due today' : n === 1 ? 'due tomorrow' : `due ${dayName(d)}`; }
 
 const given = (d) => `${dayName(d.given_on)}${d.entry_label && d.entry_label !== d.person ? ` for ${d.entry_label}` : ''}`;
 function Cleared({ d }) {
   const [run, busy] = useAction();
   return <article className="duecard cleared">
     <div className="line"><h2>{d.person}</h2><span className="num in">✓ {rupees(d.amount)}</span></div>
-    <p className="soft small">Given on {given(d)}, back on {dayName(d.cleared_on)}.{d.note ? ` ${d.note}` : ''}</p>
+    <p className="soft small">Given on {given(d)}, {d.settled === d.amount ? 'settled with what you owed' : 'back'} on {dayName(d.cleared_on)}.{d.note ? ` ${d.note}` : ''}</p>
     <button className="textbtn" disabled={busy} onClick={() => run(() => api('POST', `/dues/${d.id}/reopen`), 'Open again.')}>Reopen this due</button>
   </article>;
 }
 /** Everything one person owes, on one card. */
-function Owes({ p }) {
+function Owes({ p, mine }) {
   const { base, say } = useApp(), [run, busy] = useAction(), [clear, setClear] = useState(false), [edit, setEdit] = useState(null), many = p.list.length > 1;
-  const about = (d) => `${d.due_on ? `, ${when(d.due_on, base.today)}` : ''}.${d.paid > 0 ? ` ${rupees(d.paid)} of ${rupees(d.amount)} is already back.` : ''}${d.note ? ` ${d.note}` : ''}`;
+  const about = (d) => `${d.due_on ? `, ${when(d.due_on, base.today)}` : ''}.${d.paid > d.settled ? ` ${rupees(d.paid - d.settled)} of ${rupees(d.amount)} is already back.` : ''}${d.note ? ` ${d.note}` : ''}`;
   return <article className="duecard">
     <div className="line"><h2>{p.person}</h2><span className="num due">{rupees(p.left)}</span></div>
     {many ? p.list.map((d) => <div key={d.id} className="note" style={{ display: 'flex', justifyContent: 'space-between', gap: 12, alignItems: 'center' }}><span style={{ minWidth: 0, overflowWrap: 'anywhere' }}><b className="num">{rupees(d.left)}</b><br /><span className="soft small">Given on {given(d)}{about(d)}</span></span><button className="textbtn" onClick={() => setEdit(d)}>Change</button></div>)
       : <p className="soft small">Given on {given(p.list[0])}{about(p.list[0])}</p>}
     {p.match && <div className="note in">{rupees(p.match.amount)} came from {p.match.label} on {dayName(p.match.date)}. <button className="btn in wide" style={{ marginTop: 10, background: 'var(--in)', color: 'var(--card)' }} disabled={busy} onClick={async () => { const r = await run(() => api('POST', '/dues/clear', { ids: p.ids, entry_id: p.match.id })); if (r) said(say, run, p, r); }}>{p.match.amount < p.left ? 'Yes, take it off this due' : 'Yes, clear this due'}</button></div>}
+    {p.settled > 0 && <p className="small in" style={{ fontWeight: 650 }}>✓ {rupees(p.settled)} taken off, because you owed it to {p.person}.</p>}
+    {mine && <Settle person={p.person} owes={mine} dues={p} />}
     <div className="btnrow"><button className="btn due" onClick={() => setClear(true)}>Due cleared</button>{!many && <button className="btn" onClick={() => setEdit(p.list[0])}>Change</button>}</div>
     {clear && <ClearSheet p={p} onClose={() => setClear(false)} />}
     {edit && <EditDue d={edit} onClose={() => setEdit(null)} />}

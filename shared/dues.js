@@ -6,7 +6,7 @@ export function byPerson(dues) {
   const open = dues.filter((d) => d.status === 'open');
   return [...Map.groupBy(open, (d) => personKey(d.person))].map(([key, l]) => {
     const list = [...l].sort((a, b) => (a.given_on < b.given_on ? -1 : a.given_on > b.given_on ? 1 : 0)), sum = (k) => list.reduce((n, d) => n + d[k], 0);
-    return { key, person: list[0].person, list, ids: list.map((d) => d.id), left: sum('left'), paid: sum('paid'), given_on: list[0].given_on, match: list.find((d) => d.match)?.match || null };
+    return { key, person: list[0].person, list, ids: list.map((d) => d.id), left: sum('left'), paid: sum('paid'), settled: sum('settled'), given_on: list[0].given_on, match: list.find((d) => d.match)?.match || null };
   });
 }
 
