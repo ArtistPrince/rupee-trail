@@ -1,15 +1,19 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { dayName } from '../shared/dates.js';
+import { THEMES, KINDS_OF_THEME } from '../shared/themes.js';
+import { ready } from './heroes.jsx';
 import { useApp, useLoad, useAction, api, go, Icon, Link, Top, Sheet, Seg, Switch } from './lib.jsx';
 
 export function Settings() {
-  const { base } = useApp(), [run, busy] = useAction(), [cat, setCat] = useState(null), [wipe, setWipe] = useState(null);
+  const { base, look } = useApp(), [run, busy] = useAction(), [cat, setCat] = useState(null), [wipe, setWipe] = useState(null);
   const leave = async (all) => { await run(() => api('POST', '/logout', { everywhere: all })); window.dispatchEvent(new Event('signed-out')); };
   return <div className="main">
     <Top title="Settings" back="/" />
+    <Link to="/themes" className="rows wearing"><img src={`/themes/${look}.webp`} alt="" width="72" height="100" /><div><small>Theme</small><b>{THEMES.find((t) => t.id === look)?.name}</b><span>Choose from {THEMES.length}</span></div><Icon name="right" /></Link>
     <div className="two even"><div>
       <section className="rows">{[['/iphone', 'phone', 'iPhone messages', 'Send bank messages here by themselves'], ['/upload', 'upload', 'Statements', 'Upload PDF, Excel, or CSV'], ['/banks', 'bank', 'Bank accounts', 'Names, owners, and investment accounts']].map(([to, i, t, s]) => <Link key={to} to={to} className="row" style={{ '--c': 'var(--flat)' }}><div className="badge"><Icon name={i} /></div><div><b>{t}</b><small>{s}</small></div><Icon name="right" /></Link>)}</section>
-      <Appearance />
+      {look === 'classic' && <Appearance />}
       <Reminders />
       <section className="card form"><h2>Your data</h2><p className="soft small">Payments live in your own Neon database. Message texts, statement files, and file passwords are never saved. A bank message that couldn’t be read is kept for up to 60 days so you can deal with it.</p><a className="btn" href="/api/export.csv" download>Download everything as a spreadsheet</a><button className="btn" onClick={() => leave(false)}>Sign out here</button><button className="btn" disabled={busy} onClick={() => leave(true)}>Sign out on every device</button>{wipe === null ? <button className="btn danger" onClick={() => setWipe('')}>Erase all payments</button> : <form className="form note out" onSubmit={async (e) => { e.preventDefault(); if (await run(() => api('POST', '/erase', { password: wipe }), 'Everything is erased.')) { setWipe(null); go('/'); } }}><b>This erases every payment, label, and due for good.</b><label className="field"><span>Enter your password to go ahead</span><input className="input" type="password" autoComplete="current-password" value={wipe} onChange={(e) => setWipe(e.target.value)} required /></label><div className="btnrow"><button className="btn danger" disabled={busy}>Erase everything</button><button type="button" className="btn" onClick={() => setWipe(null)}>Keep it</button></div></form>}</section>
     </div><div>
@@ -17,6 +21,26 @@ export function Settings() {
     </div></div>
     {cat && <CategorySheet c={cat} onClose={() => setCat(null)} />}
   </div>;
+}
+/** The looks to choose from. One tap changes every screen, here and on your other devices. */
+export function Themes() {
+  const { look, setLook, say } = useApp(), busy = useRef(null), chosen = useRef(null), [wait, setWait] = useState(null), [kind, setKind] = useState('');
+  useEffect(() => { chosen.current?.scrollIntoView({ block: 'nearest' }); }, []);
+  const wear = async (id) => {
+    if (id === look && !busy.current) return;
+    const before = look; let shown; busy.current = id; setWait(id);
+    try { await ready(id); } catch { if (busy.current === id) { busy.current = null; setWait(null); say('This theme could not be loaded. Load the page again, then choose it.'); } return; }
+    if (busy.current !== id) return;
+    setWait(null);
+    const put = () => setLook(id);
+    if (document.startViewTransition && !matchMedia('(prefers-reduced-motion: reduce)').matches) shown = document.startViewTransition(() => flushSync(put)).updateCallbackDone; else put();
+    try { await api('POST', '/theme', { theme: id }); } catch (e) { await shown; if (busy.current === id) setLook(before); say(e.message); }
+    if (busy.current === id) busy.current = null;
+  };
+  const list = THEMES.filter((t) => t.kinds.includes(kind));
+  return <div className="main"><Top title="Themes" sub="Tap one to change every screen. Your other devices follow the next time they open the app." back="/settings" />
+    <div className="chips" role="group" aria-label="Show">{KINDS_OF_THEME.map(([k, t]) => <button key={k} className="chip" aria-pressed={kind === k} onClick={() => setKind(k)}>{t} <small>{THEMES.filter((x) => x.kinds.includes(k)).length}</small></button>)}</div>
+    <div className="themes" role="radiogroup" aria-label="Theme">{list.map((t) => <button key={t.id} ref={look === t.id ? chosen : null} role="radio" aria-checked={look === t.id} aria-busy={wait === t.id || undefined} className="theme" onClick={() => wear(t.id)}><img src={`/themes/${t.id}.webp`} alt="" width="180" height="250" loading="lazy" /><b>{t.name}</b><small>{t.about}</small></button>)}</div></div>;
 }
 function CategorySheet({ c, onClose }) {
   const { base } = useApp(), [run, busy] = useAction(), [name, setName] = useState(c.name || ''), [icon, setIcon] = useState(c.icon || '🏷️'), [grp, setGrp] = useState(c.grp);
@@ -26,8 +50,8 @@ function CategorySheet({ c, onClose }) {
 
 const bytes = (k) => Uint8Array.from(atob(k.replace(/-/g, '+').replace(/_/g, '/').padEnd(Math.ceil(k.length / 4) * 4, '=')), (c) => c.charCodeAt(0));
 function Appearance() {
-  const [theme, setTheme] = useState(() => window.appTheme.get());
-  return <section className="card form"><h2>Appearance</h2><Seg label="Appearance" value={theme} set={(v) => { window.appTheme.set(v); setTheme(v); }} options={[['auto', 'Automatic'], ['light', 'Light'], ['dark', 'Dark']]} /><p className="soft small">Automatic follows this device. Your choice applies only to this device.</p></section>;
+  const [mode, setMode] = useState(() => window.appTheme.mode());
+  return <section className="card form"><h2>Light or dark</h2><Seg label="Light or dark" value={mode} set={(v) => { window.appTheme.setMode(v); setMode(v); }} options={[['auto', 'Automatic'], ['light', 'Light'], ['dark', 'Dark']]} /><p className="soft small">For the Classic theme. Automatic follows this device, and your choice applies only here.</p></section>;
 }
 
 export function Reminders() {

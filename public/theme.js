@@ -1,15 +1,27 @@
-// Picks light or dark before the page is drawn, so the wrong colours never flash.
-// The choice stays on this device: 'auto' follows the phone or laptop.
+// Puts the chosen theme on before anything is drawn, so the screen never flashes in another one.
+// The theme is kept in the database and copied here. Light or dark is only for Classic, and stays on this device: 'auto' follows it.
 (() => {
-  const dark = matchMedia('(prefers-color-scheme: dark)');
-  const get = () => { try { const v = localStorage.getItem('theme'); return v === 'light' || v === 'dark' ? v : 'auto'; } catch { return 'auto'; } };
-  const show = (v) => {
-    const now = v === 'auto' ? (dark.matches ? 'dark' : 'light') : v;
-    document.documentElement.dataset.theme = now;
-    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', now === 'dark' ? '#0f1226' : '#eef1f6');
+  const root = document.documentElement, dark = matchMedia('(prefers-color-scheme: dark)');
+  const read = (k) => { try { return localStorage.getItem(k); } catch { return null; } };
+  const keep = (k, v) => { try { if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch { /* private browsing */ } };
+  // An earlier version kept light or dark under the name 'theme'.
+  const old = read('theme');
+  if (old === 'light' || old === 'dark' || old === 'auto') { keep('mode', old); keep('theme', null); }
+  let mode = ['light', 'dark'].includes(read('mode')) ? read('mode') : 'auto', look = 'classic', bar = null;
+  try { const t = JSON.parse(read('theme')); if (/^[a-z]{3,12}$/.test(t)) look = t; } catch { /* the first look is used */ }
+  if (look !== 'classic' && /^#[0-9a-f]{6}$/.test(read('theme-bar'))) bar = read('theme-bar');
+  const show = () => {
+    root.dataset.theme = look;
+    root.dataset.mode = mode === 'auto' ? (dark.matches ? 'dark' : 'light') : mode;
+    const clock = look === 'classic' ? (root.dataset.mode === 'dark' ? '#0f1226' : '#eef1f6') : bar;
+    if (clock) document.querySelector('meta[name="theme-color"]')?.setAttribute('content', clock);
   };
-  let choice = get();
-  dark.addEventListener('change', () => show(choice));
-  window.appTheme = { get: () => choice, set(v) { choice = v; try { localStorage.setItem('theme', v); } catch { /* private window: lasts until the page closes */ } show(v); } };
-  show(choice);
+  dark.addEventListener('change', show);
+  window.appTheme = {
+    mode: () => mode,
+    setMode(v) { mode = v; keep('mode', v); show(); },
+    wear(id, colour) { look = id; bar = colour; keep('theme', JSON.stringify(id)); keep('theme-bar', id === 'classic' ? null : colour); root.style.background = ''; show(); },
+  };
+  show();
+  if (bar) root.style.background = bar;
 })();

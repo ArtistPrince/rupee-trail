@@ -1,0 +1,21 @@
+/* A font is only downloaded when the chosen look uses it. */
+@import '@fontsource-variable/anek-latin/wdth.css';
+@import '@fontsource-variable/rethink-sans';
+@import '@fontsource/ibm-plex-mono/400.css';
+@import '@fontsource/ibm-plex-mono/500.css';
+@import '@fontsource/ibm-plex-mono/700.css';
+@import '@fontsource/rozha-one/latin-400.css';
+@import '@fontsource/rozha-one/latin-ext-400.css';
+@import '@fontsource/mukta/latin-400.css';
+@import '@fontsource/mukta/latin-ext-400.css';
+@import '@fontsource/mukta/latin-600.css';
+@import '@fontsource/mukta/latin-ext-600.css';
+@import '@fontsource/mukta/latin-700.css';
+@import '@fontsource/mukta/latin-ext-700.css';
+@import '@fontsource-variable/ibm-plex-sans';
+@import '@fontsource-variable/newsreader/opsz.css';
+@import '@fontsource-variable/eczar';
+@import '@fontsource/yatra-one/latin-400.css';
+@import '@fontsource/yatra-one/latin-ext-400.css';
+@import '@fontsource-variable/big-shoulders';
+@import '@fontsource-variable/baloo-2';

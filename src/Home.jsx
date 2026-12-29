@@ -1,10 +1,10 @@
 import { useState } from 'react';
 import { rupees } from '../shared/money.js';
 import { addMonths, monthName, dayName } from '../shared/dates.js';
-import { useApp, useLoad, useAction, api, go, Link, Icon, Waves, Count, Loading, BankFilter, offQuery, accountName, waitingFor } from './lib.jsx';
+import { useApp, useLoad, useAction, api, go, Link, Icon, Count, Loading, BankFilter, offQuery, accountName, waitingFor } from './lib.jsx';
 import { PaceChart, MonthsChart } from './charts.jsx';
+import { HEROES } from './heroes.jsx';
 
-const KINDS = [['flat', 'Flat'], ['normal', 'Normal'], ['extra', 'Extra'], ['unsorted', 'No category']];
 export const percent = (now, before) => (before > 0 ? Math.round(((now - before) / before) * 100) : null);
 
 export function MonthPick({ month, set, today, onpage }) {
@@ -12,43 +12,38 @@ export function MonthPick({ month, set, today, onpage }) {
 }
 
 export function Home() {
-  const { base, off, month, setMonth } = useApp();
+  const { base, off, month, setMonth, look } = useApp();
   const { data: s, error } = useLoad(`/summary?month=${month}${offQuery(off)}`);
   const [table, setTable] = useState(false);
   if (!s) return <Loading error={error} />;
   const nothing = !s.now.spent && !s.now.earned && !s.now.invested && !s.now.moved && s.months.length <= 1;
   const then = s.current ? s.beforeSoFar : s.before, p = percent(s.now.spent, then.spent), more = s.now.spent - then.spent, prevName = monthName(s.prev).split(' ')[0];
   const waiting = waitingFor(base);
-  const kinds = KINDS.filter(([k]) => s.now[k] > 0), whole = kinds.reduce((n, [k]) => n + s.now[k], 0);
+  const Top = HEROES[look] || HEROES.classic, own = nothing ? ['tiles'] : Top.owns || [];
+  const todo = waiting > 0 ? { title: waiting === 1 ? '1 thing needs a look' : `${waiting} things need a look`, text: [base.todo.unlabelled && `${base.todo.unlabelled} to label`, base.todo.asks && `${base.todo.asks} possible ${base.todo.asks === 1 ? 'repeat' : 'repeats'}`, base.accounts.length > 1 && base.todo.accounts && `${base.todo.accounts} new ${base.todo.accounts === 1 ? 'account' : 'accounts'}`, base.todo.unread && `${base.todo.unread} unread ${base.todo.unread === 1 ? 'message' : 'messages'}`].filter(Boolean).join(', ') } : null;
+  const say = p === null ? (nothing ? 'Upload a statement or connect your bank messages to begin.' : `There is nothing from ${prevName} to compare with yet.`) : more === 0 ? `The same as ${prevName}${s.current ? ' by this day' : ''}.` : <><b>{Math.abs(p)}% {more > 0 ? 'more' : 'less'}</b> than {prevName}{s.current ? ' by this day' : ''}, a difference of {rupees(Math.abs(more))}.{s.current && s.before.spent > 0 && ` All of ${prevName} came to ${rupees(s.before.spent)}.`}</>;
+  const where = !nothing && <Where s={s} base={base} dots={look === 'dial'} />;
 
-  return <div className="main rise">
+  return <div className="main rise home">
     <header className="top only-phone"><h1>My Expense Diary</h1><Link className="icon" to="/upload" aria-label="Add payments"><Icon name="plus" /></Link><Link className="icon" to="/settings" aria-label="Settings"><Icon name="gear" /></Link></header>
     <BankFilter />
-    <section className="hero">
-      <Waves />
-      <MonthPick month={s.month} set={setMonth} today={s.today} />
-      <div className="lead">You spent</div>
-      <div className="big"><Count value={s.now.spent} /></div>
-      <p>{p === null ? (nothing ? 'Upload a statement or connect your bank messages to begin.' : `There is nothing from ${prevName} to compare with yet.`) : more === 0 ? `The same as ${prevName}${s.current ? ' by this day' : ''}.` : <><b>{Math.abs(p)}% {more > 0 ? 'more' : 'less'}</b> than {prevName}{s.current ? ' by this day' : ''}, a difference of {rupees(Math.abs(more))}.{s.current && s.before.spent > 0 && ` All of ${prevName} came to ${rupees(s.before.spent)}.`}</>}</p>
-      {whole > 0 && <><div className="split" aria-hidden="true">{kinds.map(([k]) => <i key={k} style={{ '--c': `var(--${k})`, flex: s.now[k] / whole }} />)}</div>
-        <div className="keys">{kinds.map(([k, t]) => <button key={k} style={{ '--c': `var(--${k})` }} onClick={() => go(`/payments?group=${k}`)}><i />{t} <b>{rupees(s.now[k])}</b></button>)}</div></>}
-    </section>
+    <Top s={s} base={base} todo={todo} nothing={nothing} say={say} where={where} pick={<MonthPick month={s.month} set={setMonth} today={s.today} />} />
     {nothing && <div className="card empty"><b>Bring in your first payments</b><span>Statements from June or July onwards work too. Each payment is counted once, even if it is in a message and a statement.</span><Link className="btn go" to="/upload"><Icon name="upload" /><span>Upload a statement</span></Link><Link className="textbtn" to="/iphone">Connect iPhone messages</Link></div>}
-    {waiting > 0 && <Link to="/label" className="card" style={{ display: 'grid', gridTemplateColumns: '44px 1fr 20px', gap: 12, alignItems: 'center', textDecoration: 'none' }}><div className="badge" style={{ '--c': 'var(--due-fill)' }}>🏷️</div><div><b>{waiting === 1 ? '1 thing needs' : `${waiting} things need`} a look</b><div className="soft small">{[base.todo.unlabelled && `${base.todo.unlabelled} to label`, base.todo.asks && `${base.todo.asks} possible ${base.todo.asks === 1 ? 'repeat' : 'repeats'}`, base.accounts.length > 1 && base.todo.accounts && `${base.todo.accounts} new ${base.todo.accounts === 1 ? 'account' : 'accounts'}`, base.todo.unread && `${base.todo.unread} unread ${base.todo.unread === 1 ? 'message' : 'messages'}`].filter(Boolean).join(', ')}</div></div><Icon name="right" /></Link>}
+    {todo && !own.includes('todo') && <Link to="/label" className="card needs"><div className="badge" style={{ '--c': 'var(--due-fill)' }}>🏷️</div><div><b>{todo.title}</b><div className="soft small">{todo.text}</div></div><Icon name="right" /></Link>}
     {!nothing && <>
-      <section className="tiles" aria-label="This month">
+      {!own.includes('tiles') && <section className="tiles" aria-label="This month">
         <Tile c="var(--in-fill)" name="Earned" v={s.now.earned} was={s.before.earned} to="/payments?group=earning" />
         <Tile c="var(--out-fill)" name="Spent" v={s.now.spent} was={s.before.spent} to="/payments?direction=out" extra={s.now.back > 0 ? `${rupees(s.now.back)} came back` : null} />
         <Tile c="var(--invest)" name="Invested" v={s.now.invested} was={s.before.invested} to="/payments?group=invest" />
-        <Tile c="var(--flat)" name="Saved" v={s.now.saved} was={s.before.saved} to="/payments" extra="Earned − spent − invested" />
-      </section>
+        <Tile c="var(--saved, var(--flat))" name="Saved" v={s.now.saved} was={s.before.saved} to="/payments" extra="Earned − spent − invested" />
+      </section>}
       <div className="two">
         <div>
-          <section className="card"><h2>{monthName(s.month).split(' ')[0]} against {prevName}</h2><PaceChart s={s} /></section>
-          <Where s={s} base={base} />
+          {!own.includes('pace') && <section className="card"><h2>{monthName(s.month).split(' ')[0]} against {prevName}</h2><PaceChart s={s} /></section>}
+          {!own.includes('where') && where}
         </div>
         <div>
-          {s.findings.length > 0 && <section className="card"><h2>Where it went</h2>{s.findings.map((f) => <div className="find" key={f.title}><div className="badge" style={{ '--c': TONE[f.kind] }}>{FACE[f.kind]}</div><div><b>{f.title}</b><p>{f.text}</p></div></div>)}</section>}
+          {s.findings.length > 0 && !own.includes('finds') && <section className="card"><h2>Where it went</h2>{s.findings.map((f) => <div className="find" key={f.title}><div className="badge" style={{ '--c': TONE[f.kind] }}>{FACE[f.kind]}</div><div><b>{f.title}</b><p>{f.text}</p></div></div>)}</section>}
           <section className="card"><div className="headrow" style={{ marginBottom: 8 }}><h2>Month by month</h2><button className="textbtn" onClick={() => setTable(!table)}>{table ? 'Show chart' : 'Show table'}</button></div>
             {table ? <div className="scroll"><table className="plain num"><thead><tr><th>Month</th><th>Earned</th><th>Spent</th><th>Invested</th><th>Saved</th></tr></thead><tbody>{[...s.months].reverse().map((m) => <tr key={m.month}><td>{monthName(m.month, true)} {m.month.slice(2, 4)}</td><td>{rupees(m.earned)}</td><td>{rupees(m.spent)}</td><td>{rupees(m.invested)}</td><td>{rupees(m.saved)}</td></tr>)}</tbody></table></div> : <MonthsChart s={s} choose={setMonth} />}
           </section>
@@ -67,19 +62,22 @@ function Tile({ c, name, v, was, to, extra }) {
   return <Link className="tile" style={{ '--c': c }} to={to}><span>{name}</span><b className="num"><Count value={v} /></b><small>{extra || (was ? `${rupees(was)} last month` : 'Nothing last month')}</small></Link>;
 }
 
-function Where({ s, base }) {
+function Where({ s, base, dots }) {
   const groups = [['flat', 'Flat'], ['normal', 'Normal'], ['extra', 'Extra'], ['unsorted', 'No category'], ['invest', 'Investments'], ['earning', 'Earnings']];
   const max = Math.max(...s.categories.filter((c) => c.bucket !== 'earning').map((c) => c.now), 1);
-  return <section className="card"><h2>By category</h2>{groups.map(([g, name]) => {
+  const unit = [10000, 20000, 50000, 100000, 200000, 500000, 1000000, 2000000, 5000000, 10000000].find((u) => max / u <= 30) || 1e8;
+  return <section className="card where"><h2>By category</h2>{dots && <p className="soft small">1 dot is {rupees(unit)}</p>}{groups.map(([g, name]) => {
     const list = s.categories.filter((c) => c.bucket === g && c.now !== 0).sort((a, b) => b.now - a.now);
     if (!list.length) return null;
     const top = g === 'earning' ? Math.max(...list.map((c) => c.now), 1) : max;
     return <div key={g} style={{ '--c': `var(--${g})` }}><div className="grouphead"><span><i />{name}</span><span className="num">{rupees(list.reduce((n, c) => n + c.now, 0))}</span></div><div className="cats">{list.map((c) => {
       const cat = base.categories.find((x) => x.id === c.id), was = s.current ? c.beforeCut : c.before, p = percent(c.now, was);
-      return <Link className="cat" key={c.id || g} to={c.id ? `/payments?category=${c.id}` : `/payments?group=${g}&category=none`}><div className="badge">{cat?.icon || '❔'}</div><span className="nm">{cat?.name || (g === 'earning' ? 'Other money in' : 'Not sorted yet')}</span><span className="v num">{rupees(c.now)}</span><div className="bar"><i style={{ width: `${Math.max(1, (Math.max(0, c.now) / top) * 100)}%` }} /></div><span className={`ch ${g !== 'earning' && g !== 'invest' && p > 0 ? 'up' : p < 0 && g !== 'earning' && g !== 'invest' ? 'down' : ''}`}>{p === null ? (was === 0 ? 'New' : '') : p === 0 ? 'Same' : `${p > 0 ? '▲' : '▼'} ${Math.abs(p)}%`}</span></Link>;
+      return <Link className="cat" key={c.id || g} to={c.id ? `/payments?category=${c.id}` : `/payments?group=${g}&category=none`}><div className="badge">{cat?.icon || '❔'}</div><span className="nm">{cat?.name || (g === 'earning' ? 'Other money in' : 'Not sorted yet')}</span><span className="v num">{rupees(c.now)}</span>{dots && g !== 'earning' ? <Dots n={Math.max(0, c.now) / unit} /> : <div className="bar"><i style={{ width: `${Math.max(1, (Math.max(0, c.now) / top) * 100)}%` }} /></div>}<span className={`ch ${g !== 'earning' && g !== 'invest' && p > 0 ? 'up' : p < 0 && g !== 'earning' && g !== 'invest' ? 'down' : ''}`}>{p === null ? (was === 0 ? 'New' : '') : p === 0 ? 'Same' : `${p > 0 ? '▲' : '▼'} ${Math.abs(p)}%`}</span></Link>;
     })}</div></div>;
   })}<p className="soft small" style={{ marginTop: 10 }}>The arrows compare with {monthName(s.prev).split(' ')[0]}{s.current ? ` up to day ${s.day}` : ''}.</p></section>;
 }
+
+const Dots = ({ n }) => { const f = Math.floor(n), p = n - f; return <div className="dots" aria-hidden="true">{Array.from({ length: f }, (_, i) => <i key={i} style={{ animationDelay: `${i * 18}ms` }} />)}{p > 0.04 && <i style={{ clipPath: `inset(0 ${(1 - p) * 100}% 0 0)` }} />}</div>; };
 
 function ByBank({ s, base }) {
   if (s.accounts.length < 2) return null;
