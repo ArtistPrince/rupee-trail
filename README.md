@@ -22,7 +22,7 @@ The tables are made by themselves the first time the app opens. Then choose Sign
 - Emails are not checked, and there is no "forgot password" yet, because the app sends no email. Keep your password somewhere safe.
 - Only a salted scrypt hash of each password is stored. Whoever runs the app can open its database.
 
-**Coming from a version with one password?** Keep `APP_PASSWORD` in Vercel until you have done this: choose Sign up, turn on "Bring in the payments already in this app", and enter that old password once. Everything you had moves to your account, and the iPhone key keeps working. After that, `APP_PASSWORD` can be removed.
+**Coming from a version with one password?** Keep `APP_PASSWORD` in Vercel until you have done this: choose Sign in and enter your email and that same password. Everything you had becomes your account, and the iPhone key keeps working. Everyone else uses Sign up. After that, `APP_PASSWORD` can be removed.
 
 ## Replace a version that is already online
 

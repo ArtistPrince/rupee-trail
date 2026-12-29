@@ -100,23 +100,26 @@ test('payments from before accounts wait for the old password, and the phone kee
     insert into settings (key, value) values ('theme', '"paper"'), ('vapid', '{"publicKey":"old-public","privateKey":"old-private"}');
     insert into phone_keys (id, key_hash, name, received) values ('22222222-2222-4222-8222-222222222222', '${sha(key)}', 'iPhone', 2);`;
   const s = await serve(t, { first }), other = s.browser(), owner = s.browser(), phone = s.browser();
-  assert.deepEqual((await other('GET', '/me')).data, { signedIn: false, old: true });
 
   // The phone goes on saving before the owner has made an account.
   assert.equal((await phone('POST', '/sms', sms('99.00', '736512340009'), { authorization: `Bearer ${key}` })).status, 200);
 
-  // Someone new gets an empty account; a wrong old password gets nothing.
+  // Someone new gets an empty account; a wrong password gets nothing, and an odd email can't take it.
   assert.equal((await other('POST', '/signup', { email: 'new@example.com', password: PASS })).status, 200);
   assert.deepEqual((await other('GET', `/entries?day=${DAY}`)).data, []);
-  assert.equal((await owner('POST', '/signup', { email: 'owner@example.com', password: PASS, old: 'a guess at it' })).status, 403);
+  assert.equal((await owner('POST', '/login', { email: 'owner@example.com', password: 'a guess at it' })).status, 401);
+  assert.equal((await owner('POST', '/login', { email: 'owner', password: OLD })).status, 400);
+  assert.equal((await owner('POST', '/login', { email: 'new@example.com', password: OLD })).status, 401);
   assert.equal((await owner('GET', '/base')).status, 401);
 
-  assert.equal((await owner('POST', '/signup', { email: 'owner@example.com', password: PASS, old: OLD })).status, 200);
+  assert.equal((await owner('POST', '/login', { email: 'Owner@example.com', password: OLD })).status, 200);
   assert.deepEqual((await owner('GET', `/entries?day=${DAY}`)).data.map((e) => e.amount).sort((x, y) => x - y), [4200, 9900]);
   assert.equal((await owner('GET', '/base')).data.theme, 'paper');
   assert.equal((await owner('GET', '/phone-keys')).data[0].received, 3);
   assert.equal((await owner('GET', '/push-key')).data.key, 'old-public');
-  assert.equal((await s.browser()('GET', '/me')).data.old, false);
+  assert.equal((await s.browser()('POST', '/login', { email: 'owner@example.com', password: OLD })).status, 200);
   // It can be taken only once.
-  assert.equal((await s.browser()('POST', '/signup', { email: 'late@example.com', password: PASS, old: OLD })).status, 409);
+  assert.equal((await s.browser()('POST', '/login', { email: 'late@example.com', password: OLD })).status, 401);
+  const late = s.browser(); assert.equal((await late('POST', '/signup', { email: 'late@example.com', password: OLD })).status, 200);
+  assert.deepEqual((await late('GET', `/entries?day=${DAY}`)).data, []);
 });

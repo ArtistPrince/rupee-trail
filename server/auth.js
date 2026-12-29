@@ -52,34 +52,34 @@ async function enter(root, req, res, person) {
   return { ok: true };
 }
 
+/** Before there were accounts, the app had one password, APP_PASSWORD. The first person to give it with their email becomes the owner of the payments from then, and keeps it as their password. */
+async function firstOwner(root, email, given) {
+  const before = process.env.APP_PASSWORD || '';
+  if (!before || !timingSafeEqual(Buffer.from(sha(given ?? '')), Buffer.from(sha(before)))) return null;
+  if (!(await root.query("select 1 from diary.people where space = 'public' and email is null")).length) return null;
+  const pass = await hashOf(before), address = realEmail(email);
+  return (await root.query("update diary.people set email = $1, pass = $2 where space = 'public' and email is null and not exists (select 1 from diary.people where email = $1) returning id", [address, pass]))[0] || null;
+}
+
 export async function login(root, req, res) {
   const who = caller(req), email = emailOf(req.body?.email);
   await attempt(root, 'login', who, 6, 300, '15 minutes', WAIT);
   await attempt(root, 'email', sha(email).slice(0, 24), 20, 2000, '15 minutes', WAIT);
-  const [p] = await root.query('select id, pass from diary.people where email = $1', [email]);
-  if (!(await matches(req.body?.password, p?.pass))) throw bad('That email or password is not right.', 401);
+  let [p] = await root.query('select id, pass from diary.people where email = $1', [email]);
+  const right = await matches(req.body?.password, p?.pass);
+  if (!p) p = await firstOwner(root, email, req.body?.password);
+  else if (!right) p = null;
+  if (!p) throw bad('That email or password is not right.', 401);
   await root.query("delete from diary.tries where kind = 'login' and who = $1", [who]);
   return enter(root, req, res, p);
 }
 
-/** Payments from before there were accounts, until their owner takes them. */
-export const waitingSpace = async (root) => (await root.query("select id, space from diary.people where space = 'public' and email is null"))[0] || null;
-
-/** Makes an account. With the password the app had before there were accounts, it also takes over the payments from then. */
+/** Makes an account with an empty space. */
 export async function signUp(root, req, res) {
   const email = realEmail(req.body?.email), password = newPassword(req.body?.password), who = caller(req);
-  if (req.body?.old) {
-    await attempt(root, 'old', who, 6, 60, '15 minutes', WAIT);
-    const before = process.env.APP_PASSWORD || '';
-    if (!before || !timingSafeEqual(Buffer.from(sha(req.body.old)), Buffer.from(sha(before)))) throw bad('The old app password is not right.', 403);
-    const pass = await hashOf(password);
-    if ((await root.query('select 1 from diary.people where email = $1', [email])).length) throw bad('There is already an account with this email. Use another email for your old payments.', 409);
-    const [p] = await root.query("update diary.people set email = $1, pass = $2 where space = 'public' and email is null returning id", [email, pass]);
-    if (!p) throw bad('The old payments already belong to an account. Sign in to it.', 409);
-    return enter(root, req, res, p);
-  }
   await attempt(root, 'signup', who, 5, 50, '1 hour', 'Too many new accounts from here. Try again in an hour.');
-  const p = await addPerson(root, { email, pass: await hashOf(password) });
+  // The owner may pick Sign up by mistake. Their old password still brings them to their own payments.
+  const p = await firstOwner(root, email, password) || await addPerson(root, { email, pass: await hashOf(password) });
   if (!p) throw bad('There is already an account with this email. Sign in instead.', 409);
   return enter(root, req, res, p);
 }

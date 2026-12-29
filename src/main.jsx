@@ -7,7 +7,7 @@ import './styles.css';
 import './themes.css';
 import { indiaNow } from '../shared/dates.js';
 import { THEMES } from '../shared/themes.js';
-import { api, App, useRoute, Link, Icon, Waves, Loading, Seg, Switch, waitingFor } from './lib.jsx';
+import { api, App, useRoute, Link, Icon, Waves, Loading, Seg, waitingFor } from './lib.jsx';
 import { Home } from './Home.jsx';
 import { Payments } from './Payments.jsx';
 import { Calendar } from './Calendar.jsx';
@@ -34,24 +34,22 @@ function Root() {
   if (!me) return <Loading />;
   if (me.error) return <Door><div className="box"><h1>My Expense Diary</h1><p>{me.error}</p><button className="btn go" onClick={check}>Try again</button></div></Door>;
   if (me.setup) return <Door><div className="box"><h1>Almost there</h1><p>{me.setup}.</p><p className="soft small">Add it in Vercel under Settings, then Environment Variables, and redeploy. The setup guide has the exact steps.</p><button className="btn go" onClick={check}>Check again</button></div></Door>;
-  return me.signedIn ? <Inside /> : <Door><SignIn old={me.old} done={() => setMe({ signedIn: true })} /></Door>;
+  return me.signedIn ? <Inside /> : <Door><SignIn done={() => setMe({ signedIn: true })} /></Door>;
 }
 const Door = ({ children }) => <div className="door"><Waves />{children}</div>;
 
-function SignIn({ done, old }) {
-  const [fresh, setFresh] = useState(false), [mine, setMine] = useState(false), [f, setF] = useState({ email: '', password: '', before: '' }), [err, setErr] = useState(null), [busy, setBusy] = useState(false);
+function SignIn({ done }) {
+  const [fresh, setFresh] = useState(false), [f, setF] = useState({ email: '', password: '' }), [err, setErr] = useState(null), [busy, setBusy] = useState(false);
   const put = (k) => (e) => setF({ ...f, [k]: e.target.value });
   const turn = (v) => { setFresh(v); setErr(null); };
   const send = async (e) => {
     e.preventDefault(); setBusy(true); setErr(null);
-    try { await api('POST', fresh ? '/signup' : '/login', { email: f.email, password: f.password, ...(fresh && old && mine ? { old: f.before } : {}) }); done(); } catch (x) { setErr(x.message); } finally { setBusy(false); }
+    try { await api('POST', fresh ? '/signup' : '/login', f); done(); } catch (x) { setErr(x.message); } finally { setBusy(false); }
   };
   return <form onSubmit={send}><img src="/icon-192.png" alt="" /><h1>My Expense Diary</h1><p className="soft">{fresh ? 'Create an account. Your payments are kept apart from everyone else’s.' : 'Your spending, month by month.'}</p>
     <Seg label="Sign in or sign up" value={fresh ? 'new' : 'in'} set={(v) => turn(v === 'new')} options={[['in', 'Sign in'], ['new', 'Sign up']]} />
     <label className="field"><span>Email</span><input className="input" type="email" name="email" autoComplete="username" inputMode="email" autoCapitalize="none" spellCheck={false} maxLength={254} value={f.email} onChange={put('email')} required /></label>
     <label className="field"><span>{fresh ? 'Choose a password, at least 10 characters' : 'Password'}</span><input key={fresh ? 'new' : 'in'} className="input" type="password" name="password" autoComplete={fresh ? 'new-password' : 'current-password'} minLength={fresh ? 10 : undefined} maxLength={200} value={f.password} onChange={put('password')} required /></label>
-    {fresh && old && <Switch on={mine} set={setMine}>Bring in the payments already in this app</Switch>}
-    {fresh && old && mine && <label className="field"><span>The app password you used until now</span><input className="input" type="password" autoComplete="off" maxLength={200} value={f.before} onChange={put('before')} required /></label>}
     {err && <p className="err" role="alert">{err}</p>}
     <button className="btn go wide" disabled={busy}>{busy ? 'One moment' : fresh ? 'Sign up' : 'Sign in'}</button></form>;
 }

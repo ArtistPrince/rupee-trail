@@ -1,7 +1,7 @@
 import express from 'express';
 import { randomUUID } from 'node:crypto';
 import { insertMany, spaceOf } from './db.js';
-import { login, logout, signUp, signedIn, waitingSpace, checkPassword, changePassword, newPhoneKey, phoneKey, sha } from './auth.js';
+import { login, logout, signUp, signedIn, checkPassword, changePassword, newPhoneKey, phoneKey, sha } from './auth.js';
 import { takeMessage, takeStatement, answerAsk, splitFact, addByHand } from './ingest.js';
 import { summary, toDoCounts, withCounted } from './summary.js';
 import { listDues, addDue, payDue, reopenDue, listSplits, saveSplit, matchSplits, markSplit, unmarkSplit, remindersFor } from './dues.js';
@@ -67,8 +67,7 @@ export function createApp(getDb) {
 
   app.get('/api/me', wrap(async (req) => {
     let root; try { root = await getDb(); } catch (e) { return { setup: e.setup ? 'DATABASE_URL is not set' : 'The database could not be reached. Check DATABASE_URL.' }; }
-    if (await signedIn(root, req)) return { signedIn: true };
-    return { signedIn: false, old: Boolean(await waitingSpace(root)) };
+    return { signedIn: Boolean(await signedIn(root, req)) };
   }));
   app.post('/api/login', wrap(async (req, res) => login(await getDb(), req, res)));
   app.post('/api/signup', wrap(async (req, res) => signUp(await getDb(), req, res)));
