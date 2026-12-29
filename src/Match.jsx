@@ -58,12 +58,26 @@ export function Match({ query }) {
   const { data: now, error } = useLoad(`/entries?month=${month}${offQuery(off)}`), { data: old } = useLoad(`/entries?month=${addMonths(month, -1)}${offQuery(off)}`);
   const [held, setHeld] = useState(query.get('in')), [show, setShow] = useState('pay'), [boom, setBoom] = useState(null), want = query.get('out');
   // A search looks at every month, because money can come back long after it was spent.
-  const [text, setText] = useState(''), find = useDeferredValue(text.trim()), { data: all, error: lost } = useLoad(find ? `/entries?direction=out${offQuery(off)}` : null);
-  const list = [...(now || []), ...(old || [])], usable = (e) => e.remaining > 0 && e.bucket !== 'none';
-  const ins = list.filter((e) => e.direction === 'in' && usable(e) && !e.due_from && !e.split_of), outs = (find ? all || [] : list).filter((e) => e.direction === 'out' && usable(e));
+  const [text, setText] = useState(''), find = useDeferredValue(text.trim()), { data: all, error: lost } = useLoad(find || want ? `/entries?direction=out${offQuery(off)}` : null);
+  const { data: owed, error: noDues } = useLoad('/dues'), { data: came } = useLoad(want ? `/entries?direction=in${offQuery(off)}` : null);
+  // Opened from one expense: that expense stays on top, and all the money that came in after it can be chosen.
+  const wanted = want && all?.find((e) => e.id === want), once = (l) => [...new Map(l.map((e) => [e.id, e])).values()];
+  const list = once([...(now || []), ...(old || []), ...(wanted ? [wanted, ...(came || []).filter((e) => e.date >= wanted.date)] : [])]), usable = (e) => e.remaining > 0 && e.bucket !== 'none';
+  const ins = list.filter((e) => e.direction === 'in' && usable(e) && !e.split_of).sort((a, b) => (wanted ? (b.remaining === wanted.remaining) - (a.remaining === wanted.remaining) : 0) || (a.date < b.date ? 1 : a.date > b.date ? -1 : 0)), outs = (find ? all || [] : list).filter((e) => e.direction === 'out' && usable(e));
+  // Dues are never tied to a month: whatever is still open can be cleared.
+  const open = (owed?.dues || []).filter((d) => d.status === 'open').map((d) => ({ ...d, label: d.person, payee: d.entry_label, remaining: d.left })), dues = findPayments(open, find, base.categories);
+  const dayYear = (d) => `${dayName(d)}${d.slice(0, 4) === base.today.slice(0, 4) ? '' : ` ${d.slice(0, 4)}`}`;
   const join = async (inn, to) => {
-    if (busy) return;
+    if (busy || !inn) return;
     if (to.startsWith('cat:')) { const c = base.categories.find((x) => x.id === to.slice(4)); if (await run(() => api('PATCH', `/entries/${inn.id}`, { category_id: c.id }))) { say(['flat', 'normal', 'extra', 'invest'].includes(c.grp) ? `Taken out of Earnings. It lowers ${c.name} instead.` : `Moved to ${c.name}.`); setHeld(null); } return; }
+    if (to.startsWith('due:')) {
+      const d = open.find((x) => x.id === to.slice(4)); if (!d) return;
+      const r = await run(() => api('POST', `/dues/${d.id}/clear`, { entry_id: inn.id })); if (!r) return;
+      setHeld(null); setBoom({ a: inn.remaining, b: d.left, left: d.left - inn.remaining }); setTimeout(() => setBoom(null), 1700);
+      // Reopening forgets every part already paid, so it is offered only when there were none.
+      say(r.left ? `${rupees(r.left)} is still due from ${d.person}.` : `${d.person}'s due is cleared.`, d.paid ? undefined : { text: 'Undo', run: () => run(() => api('POST', `/dues/${d.id}/reopen`), 'The due is open again.') });
+      return;
+    }
     const o = outs.find((e) => e.id === to); if (!o) return;
     const r = await run(() => api('POST', '/offsets', { in_id: inn.id, out_id: o.id }));
     if (!r) return;
@@ -74,6 +88,8 @@ export function Match({ query }) {
   const inn = drag || ins.find((e) => e.id === held);
   // Closest amounts first once something is picked up, then closest dates.
   const sorted = find ? findPayments(outs, find, base.categories) : [...outs].sort((a, b) => (b.id === want) - (a.id === want) || (inn && !drag ? (b.remaining === inn.remaining) - (a.remaining === inn.remaining) : 0) || (a.date < b.date ? 1 : -1));
+  const result = (total) => { if (!inn) return null; const left = total - inn.remaining; return <span className={left === 0 ? 'zero' : ''}>{left === 0 ? 'Cancels to ₹0' : left > 0 ? `Leaves ${rupees(left)}` : `Leaves ${rupees(-left)} in`}</span>; };
+  const dueRows = <section className="rows" style={{ marginBottom: 12 }}>{dues.map((d) => <button key={d.id} data-drop={`due:${d.id}`} className="row target" style={{ '--c': 'var(--due-fill)' }} onClick={() => (held ? join(ins.find((x) => x.id === held), `due:${d.id}`) : say('Choose the money in first, then tap the due.'))}><div className="badge">🤝</div><div style={{ minWidth: 0 }}><b>{d.person} owes you</b><small><span>Given {dayYear(d.given_on)}{d.entry_label && d.entry_label !== d.person ? ` for ${d.entry_label}` : ''}</span>{result(d.left)}</small></div><div className="amt num due">{rupees(d.left)}</div></button>)}</section>;
   return <div className="main">
     <Top title="Cancel out" back="/payments" sub="For money you received and passed on, or a friend's share." />
     <BankFilter />
@@ -81,11 +97,13 @@ export function Match({ query }) {
     {!now ? <Loading error={error} /> : <>
       <div className="stickytop"><div className="day" style={{ paddingBottom: 2 }}><span className="in">Money in</span><span className="soft small">{held ? 'Now tap what it cancels' : 'Drag one down, or tap it'}</span></div>
         {ins.length ? <div className="tray">{ins.map((e) => <button key={e.id} className={`coin ${drag?.id === e.id ? 'lifted' : ''}`} aria-pressed={held === e.id} onPointerDown={(x) => start(x, e)} onClick={() => setHeld(held === e.id ? null : e.id)} onContextMenu={(x) => x.preventDefault()}><Coin e={e} /></button>)}</div> : <p className="note" style={{ margin: '8px 0 14px' }}>No money in is left to match in these two months.</p>}</div>
-      <Seg label="Match with" value={show} set={setShow} options={[['pay', 'An expense'], ['cat', 'A category']]} />
-      {show === 'pay' && <label className="field" style={{ margin: '12px 0' }}><span className="sr">Search expenses</span><input className="input" type="search" placeholder="Search name, category or amount" value={text} onChange={(e) => setText(e.target.value)} /></label>}
-      {show === 'pay' ? (find && !all ? <Loading error={lost} /> : sorted.length ? <section className="rows">{sorted.slice(0, 200).map((e) => { const c = base.categories.find((x) => x.id === e.category_id), left = inn ? e.remaining - inn.remaining : null; return <button key={e.id} data-drop={e.id} className="row target" style={{ '--c': `var(--${c?.grp || 'unsorted'})` }} onClick={() => (held ? join(ins.find((x) => x.id === held), e.id) : say('Choose the money in first, then tap the expense.'))}><div className="badge">{c?.icon || '❔'}</div><div style={{ minWidth: 0 }}><b>{e.label || e.vpa || 'No name'}</b><small><span>{dayName(e.date)}{e.date.slice(0, 4) === base.today.slice(0, 4) ? '' : ` ${e.date.slice(0, 4)}`}</span>{find && c && <span>{c.name}</span>}{inn && <span className={left === 0 ? 'zero' : ''}>{left === 0 ? 'Cancels to ₹0' : left > 0 ? `Leaves ${rupees(left)}` : `Leaves ${rupees(-left)} in`}</span>}</small></div><div className="amt num out">−{rupees(e.remaining)}</div></button>; })}</section> : <div className="card empty">{find ? <><b>Nothing matches that</b><span>Try a shorter word, or the amount.</span></> : <span>No expenses are left to match in these two months.</span>}</div>)
+      <Seg label="Match with" value={show} set={setShow} options={[['pay', 'An expense'], ['due', 'A due'], ['cat', 'A category']]} />
+      {show !== 'cat' && <label className="field" style={{ margin: '12px 0' }}><span className="sr">Search</span><input className="input" type="search" placeholder={show === 'due' ? 'Search name or amount' : 'Search name, category or amount'} value={text} onChange={(e) => setText(e.target.value)} /></label>}
+      {show === 'pay' && find && dues.length > 0 && dueRows}
+      {show === 'due' ? (!owed ? <Loading error={noDues} /> : dues.length ? dueRows : <div className="card empty">{find ? <><b>Nothing matches that</b><span>Try a shorter word, or the amount.</span></> : <span>Nobody owes you anything right now. To add a due, open a payment and choose “Someone owes me for this”.</span>}</div>)
+        : show === 'pay' ? (find && !all ? <Loading error={lost} /> : sorted.length ? <section className="rows">{sorted.slice(0, 200).map((e) => { const c = base.categories.find((x) => x.id === e.category_id); return <button key={e.id} data-drop={e.id} className="row target" style={{ '--c': `var(--${c?.grp || 'unsorted'})` }} onClick={() => (held ? join(ins.find((x) => x.id === held), e.id) : say('Choose the money in first, then tap the expense.'))}><div className="badge">{c?.icon || '❔'}</div><div style={{ minWidth: 0 }}><b>{e.label || e.vpa || 'No name'}</b><small><span>{dayYear(e.date)}</span>{find && c && <span>{c.name}</span>}{result(e.remaining)}</small></div><div className="amt num out">−{rupees(e.remaining)}</div></button>; })}</section> : find && dues.length > 0 ? null : <div className="card empty">{find ? <><b>Nothing matches that</b><span>Try a shorter word, or the amount.</span></> : <span>No expenses are left to match in these two months.</span>}</div>)
         : <div className="form">{['flat', 'normal', 'extra'].map((g) => <div key={g}><h3 style={{ marginBottom: 8 }}>{base.groups.find((x) => x.id === g).name}</h3><div className="catdrop">{base.categories.filter((c) => c.grp === g && !c.hidden).map((c) => <button key={c.id} data-drop={`cat:${c.id}`} className="catbtn" style={{ '--c': `var(--${g})` }} onClick={() => (held ? join(ins.find((x) => x.id === held), `cat:${c.id}`) : say('Choose the money in first, then tap a category.'))}><span>{c.icon}</span>{c.name}</button>)}</div></div>)}</div>}
-      <p className="soft small"><Icon name="swap" /> {find && show === 'pay' ? `Searching expenses from every month${sorted.length > 200 ? ', first 200 shown' : ''}.` : 'Shows this month and the one before.'} To undo later, open either payment.</p>
+      <p className="soft small"><Icon name="swap" /> {show === 'due' ? 'Shows everything still owed to you, from every month.' : find && show === 'pay' ? `Searching expenses from every month${sorted.length > 200 ? ', first 200 shown' : ''}.` : 'Shows this month and the one before.'} {show === 'due' ? 'To undo later, open Dues and choose “Reopen this due”.' : 'To undo later, open either payment.'}</p>
     </>}
     {float((e) => <div className="coin"><Coin e={e} /></div>)}
     {boom && <div className="boom" aria-hidden="true"><div><div className="sums"><span style={{ color: '#7fe3ae' }}>+{rupees(boom.a)}</span><span style={{ color: '#ff9d95' }}>−{rupees(boom.b)}</span></div><div className="res">{boom.left === 0 ? '₹0' : rupees(-boom.left, { sign: true })}</div></div></div>}
