@@ -333,3 +333,19 @@ test('each month shows the balance it closed with', async () => {
   assert.deepEqual((await s.ok('GET', '/api/base')).accounts[0].balance, { id: (await s.ok('GET', '/api/base')).accounts[0].id, balance: 500000, date: D(9) });
   assert.equal((await s.call('GET', '/api/balances?month=abc')).status, 400);
 });
+
+test('stats add each month up day by day, and match the month itself', async () => {
+  const P = addMonths(M, -1), T = addMonths(M, 1);
+  await s.ok('POST', '/api/entries', { direction: 'out', amount: 10000, label: 'A', date: `${P}-02`, category_id: 'groceries' });
+  await s.ok('POST', '/api/entries', { direction: 'out', amount: 5000, label: 'B', date: `${P}-10`, category_id: 'groceries' });
+  await s.ok('POST', '/api/entries', { direction: 'in', amount: 90000, label: 'C', date: D(3) });
+  await s.ok('POST', '/api/entries', { direction: 'out', amount: 7000, label: 'D', date: D(28), category_id: 'groceries' });
+  const r = await s.ok('GET', `/api/stats?from=${addMonths(T, -5)}&to=${T}`), [p, m, t] = r.months.slice(-3);
+  assert.deepEqual([r.months.length, r.first, p.month, m.month, t.month], [6, P, P, M, T]);
+  assert.deepEqual([p.running[0], p.running[1], p.running[8], p.running[9], p.running.at(-1), p.spent], [0, 10000, 10000, 15000, 15000, 15000]);
+  assert.deepEqual([m.earned, m.spent, m.saved, m.running.at(-1)], [90000, 7000, 83000, (await sum()).now.spent]);
+  assert.equal(t.running.length, Number(today.slice(8)));
+  // Months still to come are left out, and too wide a range is refused.
+  assert.equal((await s.ok('GET', `/api/stats?from=${T}&to=${addMonths(T, 3)}`)).months.length, 1);
+  assert.equal((await s.call('GET', `/api/stats?from=${addMonths(T, -12)}&to=${T}`)).status, 400);
+});

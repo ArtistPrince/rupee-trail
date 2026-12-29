@@ -82,6 +82,23 @@ export async function summary(db, { month, off = [] }) {
   return out;
 }
 
+/** Spending added up day by day, for each month from `from` to `to`. Months still to come are left out. */
+export async function stats(db, { from, to, off = [] }) {
+  const today = indiaNow().date, now = today.slice(0, 7);
+  const [rows, [old]] = await Promise.all([
+    db.query(withCounted("select month, day, bucket, sum(value)::bigint as v from v where month between $2 and $3 and bucket <> 'none' group by 1, 2, 3"), [off, from, to]),
+    db.query("select min(substr(date, 1, 7)) as month from entries where status = 'ok'"),
+  ]);
+  const byMonth = Map.groupBy(rows, (r) => r.month), months = [];
+  for (let m = from; m <= to && m <= now; m = addMonths(m, 1)) {
+    const day = {}, t = { earned: 0, spent: 0, invested: 0 };
+    for (const r of byMonth.get(m) || []) { const k = r.bucket === 'earning' ? 'earned' : r.bucket === 'invest' ? 'invested' : 'spent'; t[k] += Number(r.v); if (k === 'spent') day[r.day] = (day[r.day] || 0) + Number(r.v); }
+    let sum = 0;
+    months.push({ month: m, ...t, saved: t.earned - t.spent - t.invested, running: Array.from({ length: m === now ? Number(today.slice(8)) : daysInMonth(m) }, (_, i) => (sum += day[i + 1] || 0)) });
+  }
+  return { months, first: old.month || now };
+}
+
 export async function toDoCounts(db) {
   const [r] = await db.query(`select
     (select count(*) from asks)::int as asks, (select count(*) from unread)::int as unread,

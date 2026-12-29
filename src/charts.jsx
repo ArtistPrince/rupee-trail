@@ -2,44 +2,15 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import { rupees, shortRupees } from '../shared/money.js';
 import { monthName } from '../shared/dates.js';
 
-function niceTop(v) { if (v <= 0) return 100000; const p = 10 ** Math.floor(Math.log10(v)); return [1, 1.5, 2, 3, 4, 5, 6, 8, 10].map((k) => k * p).find((k) => k >= v); }
+export function niceTop(v) { if (v <= 0) return 100000; const p = 10 ** Math.floor(Math.log10(v)); return [1, 1.5, 2, 3, 4, 5, 6, 8, 10].map((k) => k * p).find((k) => k >= v); }
 // Room for the text is measured from the longest label, so nothing is cut off.
-const pad = (ticks) => Math.max(...ticks.map((t) => shortRupees(t).length)) * 7 + 10;
+export const pad = (ticks) => Math.max(...ticks.map((t) => shortRupees(t).length)) * 7 + 10;
 
 /** Charts are drawn at the width they are shown, so their text stays readable on a phone. */
-function useWidth() {
+export function useWidth() {
   const ref = useRef(null), [w, set] = useState(340);
   useLayoutEffect(() => { const el = ref.current, r = new ResizeObserver(([e]) => set(Math.max(240, Math.round(e.contentRect.width)))); set(Math.max(240, Math.round(el.clientWidth))); r.observe(el); return () => r.disconnect(); }, []);
   return [ref, w];
-}
-
-/** Spending so far this month against last month, added up day by day. */
-export function PaceChart({ s }) {
-  const [box, W] = useWidth(), [at, setAt] = useState(null);
-  const H = 210, B = 24, T = 14;
-  const now = s.running.now, before = s.running.before, days = Math.max(31, before.length, s.daysInMonth);
-  const top = niceTop(Math.max(...now, ...before, 1)), ticks = [0, top / 2, top], L = pad(ticks);
-  const x = (d) => L + ((d - 1) / (days - 1)) * (W - L - 12), y = (v) => T + (1 - Math.max(0, v) / top) * (H - T - B);
-  const line = (a) => a.map((v, i) => `${i ? 'L' : 'M'}${x(i + 1).toFixed(1)} ${y(v).toFixed(1)}`).join('');
-  const pick = (e) => { const r = box.current.getBoundingClientRect(); const px = ((e.clientX - r.left) / r.width) * W; setAt(Math.min(days, Math.max(1, Math.round(((px - L) / (W - L - 12)) * (days - 1)) + 1))); };
-  const a = monthName(s.month, true), b = monthName(s.prev, true), last = now.length;
-  const nowAt = at && at <= last ? now[at - 1] : null, beforeAt = at && at <= before.length ? before[at - 1] : null;
-  return <>
-    <div className="keys" style={{ marginTop: 0, marginBottom: 10 }}><span style={{ '--c': 'var(--out-fill)' }}><i />{a}</span><span style={{ '--c': 'var(--faint)' }}><i />{b}</span></div>
-    <div className="chart" ref={box} onPointerMove={pick} onPointerDown={pick} onPointerLeave={() => setAt(null)}>
-      <svg viewBox={`0 0 ${W} ${H}`} height={H} role="img" aria-label={`By day ${last}, ${a} spending is ${rupees(now.at(-1) || 0)}. ${b} was ${rupees(before[Math.min(last, before.length) - 1] || 0)} by the same day.`}>
-        {ticks.map((t) => <g key={t}><line className="grid" x1={L} x2={W - 12} y1={y(t)} y2={y(t)} /><text x={L - 8} y={y(t) + 4} textAnchor="end">{shortRupees(t)}</text></g>)}
-        {[1, 10, 20, days].map((d) => <text key={d} x={x(d)} y={H - 4} textAnchor={d === days ? 'end' : d === 1 ? 'start' : 'middle'}>{d}</text>)}
-        <path d={line(before)} fill="none" stroke="var(--faint)" strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" />
-        {last > 1 && <path className="draw-area" d={`${line(now)}L${x(last)} ${y(0)}L${x(1)} ${y(0)}Z`} fill="var(--out-fill)" opacity="0.1" />}
-        <path className="draw" pathLength="1" d={line(now)} fill="none" stroke="var(--out-fill)" strokeWidth="3" strokeLinejoin="round" strokeLinecap="round" />
-        {at && <line x1={x(at)} x2={x(at)} y1={T} y2={y(0)} stroke="var(--soft)" strokeWidth="1" />}
-        {last > 0 && <circle cx={x(at && nowAt !== null ? at : last)} cy={y(nowAt ?? now[last - 1])} r="5.500" fill="var(--out-fill)" stroke="var(--card)" strokeWidth="2" />}
-        {beforeAt !== null && <circle cx={x(at)} cy={y(beforeAt)} r="4.500" fill="var(--faint)" stroke="var(--card)" strokeWidth="2" />}
-      </svg>
-      {at && <div className="tip" style={at > days / 2 ? { right: `${100 - ((x(at) - 10) / W) * 100}%` } : { left: `${((x(at) + 10) / W) * 100}%` }}>By day {at}{nowAt !== null && <div>{a} <b>{rupees(nowAt)}</b></div>}{beforeAt !== null && <div>{b} <b>{rupees(beforeAt)}</b></div>}</div>}
-    </div>
-  </>;
 }
 
 /** Spending for each month, split by kind. */

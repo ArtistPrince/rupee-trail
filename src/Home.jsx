@@ -2,7 +2,8 @@ import { useState } from 'react';
 import { rupees } from '../shared/money.js';
 import { addMonths, monthName, dayName } from '../shared/dates.js';
 import { useApp, useLoad, useAction, api, go, Link, Icon, Count, Loading, BankFilter, offQuery, accountName, waitingFor } from './lib.jsx';
-import { PaceChart, MonthsChart } from './charts.jsx';
+import { MonthsChart } from './charts.jsx';
+import { Stats } from './Stats.jsx';
 import { HEROES } from './heroes.jsx';
 
 export const percent = (now, before) => (before > 0 ? Math.round(((now - before) / before) * 100) : null);
@@ -39,7 +40,7 @@ export function Home() {
       </section>}
       <div className="two">
         <div>
-          {!own.includes('pace') && <section className="card"><h2>{monthName(s.month).split(' ')[0]} against {prevName}</h2><PaceChart s={s} /></section>}
+          <Stats month={s.month} />
           {!own.includes('where') && where}
         </div>
         <div>

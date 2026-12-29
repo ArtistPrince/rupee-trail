@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { insertMany, spaceOf } from './db.js';
 import { login, logout, signUp, signedIn, forgot, reset, checkPassword, changePassword, newPhoneKey, phoneKey, sha } from './auth.js';
 import { takeMessage, takeStatement, answerAsk, splitFact, addByHand } from './ingest.js';
-import { summary, toDoCounts, withCounted } from './summary.js';
+import { summary, stats, toDoCounts, withCounted } from './summary.js';
 import { listDues, addDue, payDue, undoPay, reopenDue, listSplits, saveSplit, matchSplits, markSplit, unmarkSplit, remindersFor } from './dues.js';
 import { balances } from './balance.js';
 import { publicKey, push, dailyReminders, goodEndpoint } from './push.js';
@@ -11,7 +11,7 @@ import { mailReady, sendMail } from './mail.js';
 import { payeeKeys } from '../shared/labels.js';
 import { GROUPS } from '../shared/categories.js';
 import { isTheme } from '../shared/themes.js';
-import { findDate, addDays, indiaNow, daysInMonth } from '../shared/dates.js';
+import { findDate, addDays, indiaNow, daysInMonth, addMonths } from '../shared/dates.js';
 
 // ---- Small checks for everything that comes in ----
 const bad = (m, status = 400) => Object.assign(new Error(m), { status });
@@ -100,6 +100,11 @@ export function createApp(getDb, { send } = {}) {
     if (!isTheme(req.body?.theme)) throw bad('Choose one of the themes.');
     await db.query("insert into settings (key, value) values ('theme', $1::jsonb) on conflict (key) do update set value = excluded.value", [JSON.stringify(req.body.theme)]);
     return { ok: true };
+  });
+  get('/stats', (db, req) => {
+    const from = month(req.query.from), to = month(req.query.to);
+    if (to < from || to >= addMonths(from, 12)) throw bad('Choose up to 12 months.');
+    return stats(db, { from, to, off: hidden(req) });
   });
   // What each account held at the end of a month, or by now for this month.
   get('/balances', (db, req) => { const m = month(req.query.month); return balances(db, `${m}-${daysInMonth(m)}`); });

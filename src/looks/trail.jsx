@@ -24,4 +24,4 @@ export default function Trail({ s, pick, say, todo, nothing }) {
       <rect x="0" y={H - B + 8} width={W} height={B} className="f-ground" />{[1, 7, 14, 21, 28].map((d) => <text key={d} x={x(d)} y={H - 10} textAnchor="middle" className="f-day">{d}</text>)}</svg>}</div>
     {!nothing && <div className="keys"><span style={{ '--c': '#1d7a6b' }}><i />{s.current ? `${a}, so far` : a} {rupees(now.at(-1) || 0)}</span><span style={{ '--c': '#9fc7bd' }}><i />{s.current ? `${b}, all of it` : b} {rupees(was.at(-1) || 0)}</span></div>}<Figures s={s} /><Todo todo={todo} /></section>;
 }
-Trail.owns = ['tiles', 'todo', 'pace'];
+Trail.owns = ['tiles', 'todo'];
