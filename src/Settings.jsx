@@ -9,6 +9,7 @@ export function Settings() {
     <Top title="Settings" back="/" />
     <div className="two even"><div>
       <section className="rows">{[['/iphone', 'phone', 'iPhone messages', 'Send bank messages here by themselves'], ['/upload', 'upload', 'Statements', 'Upload PDF, Excel, or CSV'], ['/banks', 'bank', 'Bank accounts', 'Names, owners, and investment accounts']].map(([to, i, t, s]) => <Link key={to} to={to} className="row" style={{ '--c': 'var(--flat)' }}><div className="badge"><Icon name={i} /></div><div><b>{t}</b><small>{s}</small></div><Icon name="right" /></Link>)}</section>
+      <Appearance />
       <Reminders />
       <section className="card form"><h2>Your data</h2><p className="soft small">Payments live in your own Neon database. Message texts, statement files, and file passwords are never saved. A bank message that couldn’t be read is kept for up to 60 days so you can deal with it.</p><a className="btn" href="/api/export.csv" download>Download everything as a spreadsheet</a><button className="btn" onClick={() => leave(false)}>Sign out here</button><button className="btn" disabled={busy} onClick={() => leave(true)}>Sign out on every device</button>{wipe === null ? <button className="btn danger" onClick={() => setWipe('')}>Erase all payments</button> : <form className="form note out" onSubmit={async (e) => { e.preventDefault(); if (await run(() => api('POST', '/erase', { password: wipe }), 'Everything is erased.')) { setWipe(null); go('/'); } }}><b>This erases every payment, label, and due for good.</b><label className="field"><span>Enter your password to go ahead</span><input className="input" type="password" autoComplete="current-password" value={wipe} onChange={(e) => setWipe(e.target.value)} required /></label><div className="btnrow"><button className="btn danger" disabled={busy}>Erase everything</button><button type="button" className="btn" onClick={() => setWipe(null)}>Keep it</button></div></form>}</section>
     </div><div>
@@ -24,6 +25,11 @@ function CategorySheet({ c, onClose }) {
 }
 
 const bytes = (k) => Uint8Array.from(atob(k.replace(/-/g, '+').replace(/_/g, '/').padEnd(Math.ceil(k.length / 4) * 4, '=')), (c) => c.charCodeAt(0));
+function Appearance() {
+  const [theme, setTheme] = useState(() => window.appTheme.get());
+  return <section className="card form"><h2>Appearance</h2><Seg label="Appearance" value={theme} set={(v) => { window.appTheme.set(v); setTheme(v); }} options={[['auto', 'Automatic'], ['light', 'Light'], ['dark', 'Dark']]} /><p className="soft small">Automatic follows this device. Your choice applies only to this device.</p></section>;
+}
+
 export function Reminders() {
   const { say } = useApp(), [state, setState] = useState('checking'), [busy, setBusy] = useState(false);
   const isPhone = /iPhone|iPad/.test(navigator.userAgent), installed = matchMedia('(display-mode: standalone)').matches || navigator.standalone;

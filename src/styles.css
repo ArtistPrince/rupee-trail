@@ -10,16 +10,16 @@
   --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
   --display: 'Bricolage Grotesque Variable', system-ui, sans-serif;
   --body: 'Figtree Variable', system-ui, -apple-system, sans-serif;
-  color-scheme: light dark;
+  color-scheme: light;
 }
-@media (prefers-color-scheme: dark) {
-  :root {
-    --page: #0f1226; --card: #191d3a; --sunk: #232848; --line: #2b3056; --ink: #f0f2fb; --soft: #b0b6d6; --faint: #8f96ba;
-    --deep: #20264f; --on-deep: #f7f8fc; --on-deep-soft: #b9bfdd;
-    --flat: #4f83f1; --normal: #2bb09d; --extra: #cb5fd6; --invest: #b9793a; --unsorted: #8f96ba; --earning: #38b273; --none: #8f96ba;
-    --in: #5fd598; --in-fill: #38b273; --in-wash: #17382d; --out: #ff8d84; --out-fill: #ee5f55; --out-wash: #43202c; --due: #ffb959; --due-fill: #e8951f; --due-wash: #40301c;
-    --shadow: 0 1px 2px rgb(0 0 0 / 30%), 0 10px 28px -14px rgb(0 0 0 / 60%);
-  }
+/* public/theme.js sets data-theme, from the choice in Settings or from the device. */
+:root[data-theme='dark'] {
+  --page: #0f1226; --card: #191d3a; --sunk: #232848; --line: #2b3056; --ink: #f0f2fb; --soft: #b0b6d6; --faint: #8f96ba;
+  --deep: #20264f; --on-deep: #f7f8fc; --on-deep-soft: #b9bfdd;
+  --flat: #4f83f1; --normal: #2bb09d; --extra: #cb5fd6; --invest: #b9793a; --unsorted: #8f96ba; --earning: #38b273; --none: #8f96ba;
+  --in: #5fd598; --in-fill: #38b273; --in-wash: #17382d; --out: #ff8d84; --out-fill: #ee5f55; --out-wash: #43202c; --due: #ffb959; --due-fill: #e8951f; --due-wash: #40301c;
+  --shadow: 0 1px 2px rgb(0 0 0 / 30%), 0 10px 28px -14px rgb(0 0 0 / 60%);
+  color-scheme: dark;
 }
 * { box-sizing: border-box; }
 html { -webkit-text-size-adjust: 100%; }
@@ -79,7 +79,7 @@ a { color: inherit; }
 .empty { text-align: center; padding: 34px 18px; color: var(--soft); display: grid; gap: 12px; justify-items: center; } .empty b { color: var(--ink); font: 650 19px/1.25 var(--display); }
 .tag { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 9px; font-size: 12.5px; font-weight: 650; background: var(--sunk); color: var(--soft); } .tag.due { background: var(--due-wash); color: var(--due); } .tag.in { background: var(--in-wash); color: var(--in); } .tag.out { background: var(--out-wash); color: var(--out); }
 
-@media (prefers-color-scheme: dark) { .seg [aria-pressed='true'] { background: #3a4175; } }
+[data-theme='dark'] .seg [aria-pressed='true'] { background: #3a4175; }
 
 /* ---- Rows ---- */
 .day { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; padding: 0 4px 8px; font-weight: 650; font-size: 14.5px; } .day .num { font-size: 14px; display: flex; gap: 12px; }
