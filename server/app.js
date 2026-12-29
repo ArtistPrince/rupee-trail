@@ -136,7 +136,8 @@ export function createApp(getDb, { send } = {}) {
   post('/entries', async (db, req) => {
     const b = req.body || {};
     if (!['in', 'out'].includes(b.direction)) throw bad('Choose money in or money out.');
-    return addByHand(db, { direction: b.direction, amount: paise(b.amount), date: b.date ? date(b.date) : null, label: need(b.label, 'a label', 60), category_id: text(b.category_id), account_id: b.account_id ? id(b.account_id) : null, note: text(b.note, 300) });
+    const cash = b.cash === true;
+    return addByHand(db, { cash, direction: b.direction, amount: paise(b.amount), date: b.date ? date(b.date) : null, label: need(b.label, 'a label', 60), category_id: text(b.category_id), account_id: !cash && b.account_id ? id(b.account_id) : null, note: text(b.note, 300) });
   });
 
   // Labels one payment, or many at once, and remembers the choice for the same payee.

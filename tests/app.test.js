@@ -302,3 +302,23 @@ test('dues of one person are paid together, oldest first, and an undo takes back
   assert.equal((await s.call('POST', '/api/dues/clear', { ids: [a, c], amount: 100 })).status, 400);
   assert.equal((await s.call('POST', '/api/dues/clear', { ids: [] })).status, 400);
 });
+
+test('cash counts in the month, never in a bank, and is never taken for a bank payment', async () => {
+  await sms(pnb({ amt: '100.00', d: D(4), ref: '600000000401' }), D(4));
+  const [bank] = (await s.ok('GET', '/api/base')).accounts, of = (x, i) => x.accounts.find((a) => a.id === i), before = await sum();
+  await s.ok('POST', '/api/entries', { direction: 'out', amount: 50000, label: 'Vegetables', date: D(5), category_id: 'groceries', cash: true, account_id: bank.id });
+  await s.ok('POST', '/api/entries', { direction: 'in', amount: 20000, label: 'Old books', date: D(5), cash: true });
+  let now = await sum();
+  assert.deepEqual([now.now.spent - before.now.spent, now.now.earned - before.now.earned], [50000, 20000]);
+  assert.deepEqual([of(now, bank.id).spent, of(now, bank.id).earned], [of(before, bank.id).spent, of(before, bank.id).earned]);
+  assert.equal((await s.ok('GET', '/api/base')).accounts[0].balance.balance, bank.balance.balance);
+  // The same amount on the same day from the bank is a second payment.
+  const up = await upload([row({ date: D(5), amount: 50000, narration: 'UPI/DR/SOMEONE' })]);
+  assert.deepEqual([up.added, up.joined, up.asked], [1, 0, 0]);
+  now = await sum(); assert.equal(now.now.spent - before.now.spent, 100000);
+  assert.equal((await list('&account=none')).filter((e) => e.channel === 'Cash').length, 2);
+  // Added by hand as a bank payment, it still joins its statement row, as before.
+  await s.ok('POST', '/api/entries', { direction: 'out', amount: 70000, label: 'Shoes', date: D(8), account_id: bank.id });
+  const two = await upload([row({ date: D(8), amount: 70000, narration: 'POS' })], { name: 'b.pdf' });
+  assert.deepEqual([two.added, two.joined], [0, 1]);
+});

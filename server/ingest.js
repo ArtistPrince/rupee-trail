@@ -86,7 +86,8 @@ export async function ingest(t, recs, { importId = null } = {}) {
   const rules = await loadRules(t, fresh);
   const days = fresh.map((r) => r.date).sort();
   const refs = [...new Set(fresh.map((r) => r.ref).filter(Boolean))];
-  const old = await t.query('select * from entries where (date between $1 and $2) or ref = any($3::text[])', [addDays(days[0], -2), addDays(days.at(-1), 2), refs]);
+  // Cash never reaches a bank, so a message or statement row can't be the same payment.
+  const old = await t.query("select * from entries where channel is distinct from 'Cash' and ((date between $1 and $2) or ref = any($3::text[]))", [addDays(days[0], -2), addDays(days.at(-1), 2), refs]);
   const facts = old.length ? await t.query('select * from facts where entry_id = any($1::uuid[])', [old.map((e) => e.id)]) : [];
   const toRec = (f) => ({ source: f.source, importId: f.import_id, date: f.date, time: f.time, timeApprox: f.time_approx, amount: Number(f.amount), direction: f.direction, ref: f.ref, bank: f.bank, last4: f.last4, balance: f.balance == null ? null : Number(f.balance), payee: f.payee, vpa: f.vpa, narration: f.narration });
   const byEntry = Map.groupBy(facts, (f) => f.entry_id);
@@ -249,8 +250,8 @@ export async function splitFact(db, factId) {
 
 export async function addByHand(db, b) {
   const id = randomUUID(), now = indiaNow();
-  await db.query("insert into entries (id, direction, amount, date, time, account_id, label, label_by, category_id, category_by, note, channel) values ($1,$2,$3,$4,$5,$6,$7,'you',$8,'you',$9,'By hand')",
-    [id, b.direction, b.amount, b.date || now.date, b.date && b.date !== now.date ? null : now.time, b.account_id || null, b.label || null, b.category_id || null, b.note || null]);
+  await db.query("insert into entries (id, direction, amount, date, time, account_id, label, label_by, category_id, category_by, note, channel) values ($1,$2,$3,$4,$5,$6,$7,'you',$8,'you',$9,$10)",
+    [id, b.direction, b.amount, b.date || now.date, b.date && b.date !== now.date ? null : now.time, b.account_id || null, b.label || null, b.category_id || null, b.note || null, b.cash ? 'Cash' : 'By hand']);
   await db.query("insert into facts (id, entry_id, source, fingerprint, date, amount, direction, payee) values ($1,$2,'hand',$3,$4,$5,$6,$7)", [randomUUID(), id, `hand:${id}`, b.date || now.date, b.amount, b.direction, b.label || null]);
   return { id };
 }

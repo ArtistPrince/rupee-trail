@@ -24,7 +24,7 @@ export function Label() {
     <MonthPick onpage month={month} set={setMonth} today={base.today} />
     {groups.length ? <section className="rows">{groups.map((g) => { const e = g[0], who = e.label || e.payee || e.vpa || 'No name on this one'; return <button key={e.id} className="row" onClick={() => setPick(g)} style={{ '--c': 'var(--due-fill)' }}><div className="badge">{e.label ? '🏷️' : '❔'}</div><div style={{ minWidth: 0 }}><b>{who}</b><small>{g.length > 1 ? `${g.length} payments` : dayName(e.date)}<span className="tag due">{e.label ? 'Needs a category' : 'Needs a label'}</span></small></div><div className={`amt num ${e.direction}`}>{e.direction === 'in' ? '+' : '−'}{rupees(sum(g))}</div></button>; })}</section> : <div className="card empty"><b>Everything here is labelled</b><span>Go to the dashboard to mark the month done.</span><Link className="btn go" to="/">Open dashboard</Link></div>}
     {pick && <GroupSheet list={pick} onClose={() => setPick(null)} />}
-    {adding && <AddSheet onAdded={() => run(() => api('DELETE', `/unread/${adding}`))} onClose={() => setAdding(null)} />}
+    {adding && <AddSheet paid="bank" onAdded={() => run(() => api('DELETE', `/unread/${adding}`))} onClose={() => setAdding(null)} />}
   </div>;
 }
 const sum = (g) => g.reduce((n, e) => n + e.remaining, 0);
