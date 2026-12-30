@@ -151,22 +151,27 @@ export async function matchSplits(t, sinceDate) {
 export async function settleSplits(t) { await t.query('select id from splits order by id for update'); await syncBills(t); await tickCancelled(t); await syncBills(t); }
 export const freshSplits = (db) => db.tx(settleSplits);
 
-/** Money in that the person cancelled by hand against a shared bill's payment, and that nobody is ticked for yet. */
+/** Money in that the person cancelled by hand against a shared bill's payment, and that nobody is ticked for in that bill's month. */
 const LOOSE = `select i.*, b.split_id, b.month as bill_month, o.amount as cancelled from offsets o join split_bills b on b.entry_id = o.out_id join entries i on i.id = o.in_id and i.status = 'ok'
-  where o.made_by = 'you' and not exists (select 1 from split_payments p join split_members m on m.id = p.member_id where p.entry_id = i.id and m.split_id = b.split_id) order by i.date, o.created_at`;
-/** Cancelling by hand is the person's own word, so it ticks the friend it came from, even if that match was turned down before. */
+  where o.made_by = 'you' and not exists (select 1 from split_payments p join split_members m on m.id = p.member_id where p.entry_id = i.id and m.split_id = b.split_id and p.month = b.month) order by i.date, o.created_at`;
+/** Cancelling by hand is the person's own word, so it ticks the friend it came from, even if that match was turned down before.
+ * The bill it was cancelled against is the first month it pays for. Money for several months goes on from there. */
 async function tickCancelled(t) {
   for (const e of await t.query(LOOSE)) {
     const members = await t.query('select m.*, s.start_month, s.start_day, s.category_id from split_members m join splits s on s.id = m.split_id where m.split_id = $1 and m.active and s.active', [e.split_id]);
-    const keys = payeeKeys(e), known = members.filter((m) => m.keys.some((k) => keys.includes(k))), fits = known.length ? known : members.filter((m) => samePerson(m.name, e)), m = fits.length === 1 ? fits[0] : null;
+    const keys = payeeKeys(e), known = members.filter((m) => m.keys.some((k) => keys.includes(k))), fits = known.length ? known : members.filter((m) => samePerson(m.name, e));
+    const [mine] = await t.query('select p.member_id from split_payments p join split_members x on x.id = p.member_id where p.entry_id = $1 and x.split_id = $2 limit 1', [e.id, e.split_id]);
+    const m = mine ? members.find((x) => x.id === mine.member_id) : fits.length === 1 ? fits[0] : null;
     if (!m || Number(e.amount) < Number(m.share)) continue;
     const had = await t.query('select month, entry_id from split_payments where member_id = $1', [m.id]), at = had.find((p) => p.month === e.bill_month);
     if (at?.entry_id) continue;
+    // It may have been counted for other months, so it is given out again from this bill on.
+    await t.query('delete from split_payments where member_id = $1 and entry_id = $2', [m.id, e.id]);
     // Marked as paid without a payment before: this is the payment.
     if (at) await t.query('delete from split_payments where member_id = $1 and month = $2', [m.id, e.bill_month]);
     await t.query('delete from split_skips where member_id = $1 and entry_id = $2', [m.id, e.id]);
     const n = Number(e.amount) / Number(m.share);
-    await tick(t, m, e, Number.isInteger(n) && n <= 12 ? n : 1, new Set(had.filter((p) => p !== at).map((p) => `${m.id}|${p.month}`)), 'you', e.bill_month);
+    await tick(t, m, e, Number.isInteger(n) && n <= 12 ? n : 1, new Set(had.filter((p) => p !== at && p.entry_id !== e.id).map((p) => `${m.id}|${p.month}`)), 'you', e.bill_month);
   }
 }
 async function tickShares(t, sinceDate) {
@@ -235,7 +240,8 @@ export async function shareOf(t, inId, outId) {
 }
 export async function unmarkSplit(db, memberId, month) {
   return db.tx(async (t) => {
-    const gone = await t.query('delete from split_payments where member_id = $1 and month = $2 returning entry_id', [memberId, month]);
+    // One payment can cover several months. Turning it down for one takes back the later ones too.
+    const gone = await t.query('delete from split_payments where member_id = $1 and (month = $2 or (month > $2 and entry_id = (select entry_id from split_payments where member_id = $1 and month = $2))) returning entry_id', [memberId, month]);
     for (const g of gone) if (g.entry_id) {
       await t.query('insert into split_skips (member_id, entry_id) values ($1,$2) on conflict do nothing', [memberId, g.entry_id]);
       await t.query("update entries set category_id = null, category_by = null where id = $1 and category_by = 'split' and not exists (select 1 from split_payments where entry_id = $1)", [g.entry_id]);

@@ -559,3 +559,23 @@ test("cancelling a friend's payment against a shared bill by hand ticks that fri
   // Other expenses are left alone.
   const o = await join(await pay('in', 'Sneha', 500, 7), await pay('out', 'Lunch', 900, 7)); assert.equal(o.bill, null); assert.equal((await see()).id, id);
 });
+test('one payment for several months, cancelled by hand, counts from the bill it was cancelled against', async () => {
+  const N = addMonths(M, 1), N2 = addMonths(M, 2), N3 = addMonths(M, 3);
+  await s.ok('POST', '/api/splits', { name: 'Spotify', start_month: M, category_id: 'subscriptions', members: ['Kavya', 'Ishita', 'Tanvi'].map((name) => ({ name, share: 3000 })) });
+  const pay = (direction, label, amount, d) => s.ok('POST', '/api/entries', { direction, label, amount, date: D(d) }).then((r) => r.id), who = async (n) => (await s.ok('GET', '/api/dues')).splits[0].members.find((m) => m.name === n);
+  const months = async (n) => Object.entries((await who(n)).paid).filter(([, p]) => p.entry_id).map(([k]) => k).sort(), entry = (i) => s.ok('GET', `/api/entries/${i}`), join = (a, b) => s.ok('POST', '/api/offsets', { in_id: a, out_id: b });
+  const bill = await pay('out', 'Spotify', 17900, 2), p = await pay('in', 'Kavya Menon', 6000, 4); await matchSplits(s.db, null); assert.deepEqual(await months('Kavya'), [M, N]);
+  // Turned down: both months go. Cancelled by hand: both come back.
+  await s.ok('DELETE', `/api/offsets/${(await entry(p)).offsets[0].id}`); await matchSplits(s.db, null); assert.deepEqual(await months('Kavya'), []);
+  await join(p, bill); assert.deepEqual(await months('Kavya'), [M, N]);
+  // As the version before left it: only next month ticked, the refusal kept, and the money cancelled against this month's bill.
+  const m = (await who('Kavya')).id; await s.db.query('delete from split_payments where member_id = $1 and month = $2', [m, M]); await s.db.query('insert into split_skips (member_id, entry_id) values ($1,$2)', [m, p]); await s.db.query("update offsets set made_by = 'you', amount = 2900 where in_id = $1", [p]);
+  assert.deepEqual(await months('Kavya'), [M, N]); assert.equal((await entry(bill)).remaining, 15000);
+  // Marked as paid first, so the payments went to the months after. Cancelling them against this bill puts them where they belong.
+  for (const n of ['Ishita', 'Tanvi']) await s.ok('POST', `/api/members/${(await who(n)).id}/paid`, { month: M });
+  const t = await pay('in', 'Ishita', 9000, 5), r = await pay('in', 'Tanvi', 3000, 5); await matchSplits(s.db, null); assert.deepEqual([await months('Ishita'), await months('Tanvi')], [[N, N2, N3], [N]]);
+  await join(t, bill); await join(r, bill); assert.deepEqual([await months('Ishita'), await months('Tanvi')], [[M, N, N2], [M]]);
+  assert.deepEqual(await months('Kavya'), [M, N]); assert.equal((await entry(bill)).remaining, 3000, 'nothing is cancelled twice');
+  // Taking back a later month leaves the earlier ones.
+  await s.ok('DELETE', `/api/members/${(await who('Ishita')).id}/paid/${N2}`); assert.deepEqual(await months('Ishita'), [M, N]);
+});
