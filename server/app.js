@@ -6,6 +6,7 @@ import { takeMessage, takeStatement, answerAsk, splitFact, addByHand } from './i
 import { summary, stats, toDoCounts, withCounted } from './summary.js';
 import { listDues, addDue, payDue, duePayments, skipMatch, undoPay, reopenDue, listSplits, saveSplit, matchSplits, markSplit, unmarkSplit, remindersFor } from './dues.js';
 import { balances } from './balance.js';
+import { syncBills, freshBills, chooseBill } from './bills.js';
 import { listOwes, addOwe, payOwe, settle, undoOwe, reopenOwe, dropOwe } from './owes.js';
 import { publicKey, push, dailyReminders, goodEndpoint } from './push.js';
 import { mailReady, sendMail } from './mail.js';
@@ -200,7 +201,13 @@ export function createApp(getDb, { send } = {}) {
     await t.query('insert into offsets (id, in_id, out_id, amount) values ($1,$2,$3,$4) on conflict (in_id, out_id) do update set amount = offsets.amount + excluded.amount', [x, a, b, amount]);
     return { id: x, amount };
   }));
-  del('/offsets/:id', async (db, req) => { await db.query('delete from offsets where id = $1', [id(req.params.id)]); return { ok: true }; });
+  del('/offsets/:id', async (db, req) => {
+    // One made by a shared bill is there because that person is ticked, so they are unticked with it.
+    const ticks = await db.query("select p.member_id, p.month from offsets o join split_payments p on p.entry_id = o.in_id join split_members m on m.id = p.member_id join split_bills b on b.split_id = m.split_id and b.month = p.month and b.entry_id = o.out_id where o.id = $1 and o.made_by = 'split'", [id(req.params.id)]);
+    for (const k of ticks) await unmarkSplit(db, k.member_id, k.month);
+    await db.query('delete from offsets where id = $1', [id(req.params.id)]);
+    return { ok: true };
+  });
 
   // ---- Things waiting for an answer ----
   get('/todo', async (db) => {
@@ -270,7 +277,7 @@ export function createApp(getDb, { send } = {}) {
   });
 
   // ---- Dues, splits, reminders ----
-  get('/dues', async (db) => ({ dues: await listDues(db), owes: await listOwes(db), splits: await listSplits(db), reminders: await remindersFor(db) }));
+  get('/dues', async (db) => { await freshBills(db); return { dues: await listDues(db), owes: await listOwes(db), splits: await listSplits(db), reminders: await remindersFor(db) }; });
   post('/dues', (db, req) => { const b = req.body || {}; return addDue(db, { person: need(b.person, "the person's name", 60), amount: b.amount ? paise(b.amount) : null, given_on: b.given_on ? date(b.given_on) : null, due_on: b.due_on ? date(b.due_on) : null, note: text(b.note, 200), entry_id: b.entry_id ? id(b.entry_id) : null }); });
   patch('/dues/:id', async (db, req) => { const b = req.body || {}; await db.query('update dues set person = coalesce($2, person), due_on = $3, note = $4 where id = $1', [id(req.params.id), text(b.person, 60), b.due_on ? date(b.due_on) : null, text(b.note, 200)]); return { ok: true }; });
   post('/dues/:id/clear', (db, req) => payDue(db, id(req.params.id), { entry_id: req.body?.entry_id ? id(req.body.entry_id) : null, amount: req.body?.amount ? paise(req.body.amount) : null }));
@@ -294,11 +301,12 @@ export function createApp(getDb, { send } = {}) {
   const dayOf = (n) => { if (!Number.isInteger(n) || n < 1 || n > 31) throw bad('Choose the day it starts on.'); return n; };
   const split = (b) => {
     if (!Array.isArray(b?.members) || !b.members.length || b.members.length > 30) throw bad('Add at least one person.');
-    return { name: need(b.name, 'a name', 40), icon: text(b.icon, 8), category_id: text(b.category_id), start_month: b.start_month ? month(b.start_month) : indiaNow().date.slice(0, 7), start_day: b.start_day == null ? null : dayOf(b.start_day), members: b.members.map((m) => ({ id: m.id ? id(m.id) : null, name: need(m.name, "each person's name", 60), share: paise(m.share) })) };
+    return { name: need(b.name, 'a name', 40), icon: text(b.icon, 8), category_id: text(b.category_id), start_month: b.start_month ? month(b.start_month) : indiaNow().date.slice(0, 7), start_day: b.start_day == null ? null : dayOf(b.start_day), entry_id: b.entry_id ? id(b.entry_id) : null, members: b.members.map((m) => ({ id: m.id ? id(m.id) : null, name: need(m.name, "each person's name", 60), share: paise(m.share) })) };
   };
   post('/splits', (db, req) => saveSplit(db, null, split(req.body)));
   patch('/splits/:id', (db, req) => saveSplit(db, id(req.params.id), split(req.body)));
-  del('/splits/:id', async (db, req) => { await db.query('delete from splits where id = $1', [id(req.params.id)]); return { ok: true }; });
+  post('/splits/:id/bill', (db, req) => chooseBill(db, id(req.params.id), month(req.body?.month), req.body?.entry_id ? id(req.body.entry_id) : null));
+  del('/splits/:id', async (db, req) => { await db.query('delete from splits where id = $1', [id(req.params.id)]); await syncBills(db); return { ok: true }; });
   post('/members/:id/paid', (db, req) => markSplit(db, id(req.params.id), { month: month(req.body?.month), entry_id: req.body?.entry_id ? id(req.body.entry_id) : null }));
   del('/members/:id/paid/:month', (db, req) => unmarkSplit(db, id(req.params.id), month(req.params.month)));
 

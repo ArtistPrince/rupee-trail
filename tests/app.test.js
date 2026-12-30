@@ -1,4 +1,4 @@
-import { periodOf, periodName, periodStart, periodEnd } from '../shared/periods.js';
+import { periodOf, periodName, periodStart, periodEnd, billDates, billPeriod } from '../shared/periods.js';
 import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { start } from './helpers.js';
@@ -451,4 +451,64 @@ test('a share of a shared bill is always a refund, never earning, whatever categ
   // Unticked, it is ordinary money in again.
   const m = (await listSplits(s.db))[0].members[0]; await s.ok('DELETE', `/api/members/${m.id}/paid/${M}`);
   assert.equal((await sum()).now.earned, before.now.earned); assert.equal((await s.ok('GET', `/api/entries/${e}`)).bill, null);
+});
+
+test("a shared bill finds its own payment, and each friend's share cancels part of it", async () => {
+  const { id } = await s.ok('POST', '/api/splits', { name: 'Spotify', start_month: M, category_id: 'subscriptions', members: ['Arjun', 'Rahul'].map((name) => ({ name, share: 3000 })) });
+  const out = (label, amount, d) => s.ok('POST', '/api/entries', { direction: 'out', label, amount, date: D(d), category_id: 'subscriptions' }).then((r) => r.id), see = async () => (await s.ok('GET', '/api/dues')).splits[0], rem = async (i) => (await s.ok('GET', `/api/entries/${i}`)).remaining;
+  await out('Spotify gift', 500, 1); const bill = await out('SPOTIFY INDIA', 17900, 2), other = await out('Shoes', 90000, 3);
+  let sp = await see(); assert.deepEqual([sp.bills[M].id, sp.bills[M].amount], [bill, 17900], 'found by name, and too small a payment is not taken');
+  const before = await sum(); await sms(pnbIn({ amt: '30.00', d: D(4), ref: '600000000701', from: 'ARJUN PILLAI' }), D(4));
+  await matchSplits(s.db, null); sp = await see(); const sur = sp.members[0], came = sur.paid[M].entry_id;
+  assert.ok(came); assert.equal(await rem(bill), 14900); assert.equal(await rem(came), 0);
+  let now = await sum(); assert.deepEqual([now.now.spent - before.now.spent, now.now.earned - before.now.earned], [-3000, 0], 'counted once');
+  await see(); await matchSplits(s.db, null); assert.equal(await rem(bill), 14900, 'running again changes nothing');
+  // Undoing it on the payment unticks the person, and it stays undone.
+  const [o] = (await s.ok('GET', `/api/entries/${bill}`)).offsets; assert.equal(o.made_by, 'split');
+  await s.ok('DELETE', `/api/offsets/${o.id}`); await matchSplits(s.db, null); assert.equal((await see()).members[0].paid[M], undefined); assert.equal(await rem(bill), 17900);
+  await s.ok('POST', `/api/members/${sur.id}/paid`, { month: M, entry_id: came }); assert.equal(await rem(bill), 14900);
+  // Another payment can be chosen, or none, and a guess never replaces that.
+  await s.ok('POST', `/api/splits/${id}/bill`, { month: M, entry_id: other }); assert.deepEqual([await rem(bill), await rem(other)], [17900, 87000]); assert.equal((await see()).bills[M].id, other);
+  await s.ok('POST', `/api/splits/${id}/bill`, { month: M, entry_id: null }); assert.equal((await see()).bills[M], undefined); assert.deepEqual([await rem(other), await rem(came)], [90000, 3000]);
+  assert.equal((await s.call('POST', `/api/splits/${id}/bill`, { month: M, entry_id: came })).status, 400);
+  await s.ok('POST', `/api/splits/${id}/bill`, { month: M, entry_id: bill });
+  // A share already cancelled by hand against the bill is ticked too, and not cancelled twice.
+  await sms(pnbIn({ amt: '30.00', d: D(5), ref: '600000000702', from: 'RAHUL SHARMA' }), D(5)); const r = (await list('&direction=in')).find((e) => e.ref === '600000000702').id;
+  await s.ok('POST', '/api/offsets', { in_id: r, out_id: bill, amount: 3000 }); await matchSplits(s.db, null);
+  assert.equal((await see()).members[1].paid[M].entry_id, r); assert.equal(await rem(bill), 11900);
+  now = await sum(); assert.equal(now.now.spent - before.now.spent, -6000);
+  // Removing the bill payment frees the shares, and putting it back links it again. Removing the shared bill frees them for good.
+  await s.ok('DELETE', `/api/entries/${bill}`); assert.equal((await see()).bills[M], undefined); await s.ok('POST', `/api/entries/${bill}/restore`); assert.equal((await see()).bills[M].id, bill); assert.equal(await rem(bill), 11900);
+  await s.ok('DELETE', `/api/splits/${id}`); assert.equal(await rem(bill), 17900);
+});
+test('each period starts on the day the bill was really paid', async () => {
+  const pay = (date, label = 'Spotify', direction = 'out', amount = 17900) => s.ok('POST', '/api/entries', { direction, label, amount, date }).then((r) => r.id);
+  await s.db.query('delete from push_devices'); await s.db.query("insert into push_devices (endpoint, keys) values ('https://web.push.apple.com/z', '{}'::jsonb)");
+  const ids = []; for (const d of ['2026-10-14', '2026-11-15', '2026-12-14']) ids.push(await pay(d));
+  await s.ok('POST', '/api/splits', { name: 'Spotify', start_month: '2026-10', members: [{ name: 'Rahul', share: 3000 }] });
+  const see = async () => (await listSplits(s.db))[0]; let sp = await see();
+  assert.deepEqual(['2026-10', '2026-11', '2026-12'].map((m) => [sp.bills[m].id, billDates(sp, m)]), [[ids[0], '14 Oct to 14 Nov 2026'], [ids[1], '15 Nov to 13 Dec 2026'], [ids[2], '14 Dec 2026 to 13 Jan 2027']]);
+  assert.equal(sp.start_day, 14, 'no date had to be set');
+  assert.deepEqual(['2026-11-14', '2026-11-15', '2026-12-13', '2026-12-14', '2027-01-13', '2027-01-14'].map((d) => billPeriod(sp, d)), ['2026-10', '2026-11', '2026-11', '2026-12', '2026-12', '2027-01']);
+  // A friend who pays on 14 November pays for the period that began in October.
+  const f = await pay('2026-11-14', 'Rahul', 'in', 3000); await matchSplits(s.db, null); assert.equal((await see()).members[0].paid['2026-10'].entry_id, f);
+  // January is paid a day later than expected, so December runs a day longer and its summary comes when January starts.
+  await pay('2027-01-15'); await s.ok('GET', '/api/dues'); sp = await see(); assert.equal(billDates(sp, '2026-12'), '14 Dec 2026 to 14 Jan 2027');
+  const says = []; for (const d of ['2027-01-13', '2027-01-14', '2027-01-15', '2027-01-16']) await dailyReminders(s.db, d, async (x, body) => says.push(`${d} ${JSON.parse(body).title}`));
+  assert.deepEqual(says, ['2027-01-14 Spotify: 1 of 1 still to pay for 14 Dec to 14 Jan', '2027-01-15 Spotify: 1 of 1 did not pay for 14 Dec to 14 Jan']);
+  // 1 and 31 March are two different months of the bill.
+  const [m1, m2] = [await pay('2027-03-01'), await pay('2027-03-31')]; await s.ok('GET', '/api/dues'); sp = await see(); assert.deepEqual([sp.bills['2027-03'].id, sp.bills['2027-04'].id], [m1, m2]);
+});
+test('a new subscription starts from its first payment, and the next ones to the same payee are linked', async () => {
+  const P = addMonths(M, -1), p = (n) => `${P}-${String(n).padStart(2, '0')}`, up = (d, amount, narration) => upload([row({ date: d, amount, narration, payee: 'NFX MEDIA' })], { name: `${d}${amount}.pdf` });
+  await up(p(9), 64900, 'POS'); const first = (await s.db.query("select id from entries where direction = 'out' and amount = 64900"))[0].id;
+  const body = { name: 'Movies at home', category_id: 'subscriptions', entry_id: first, members: [{ name: 'Rahul', share: 16000 }] }, { id } = await s.ok('POST', '/api/splits', body), see = async () => (await s.ok('GET', '/api/dues')).splits.find((x) => x.id === id);
+  let sp = await see(); assert.deepEqual([sp.start_month, sp.start_day, sp.bills[P].id], [P, 9, first]);
+  await up(D(5), 500000, 'POS'); assert.equal((await see()).bills[M], undefined, 'the same payee, but a very different amount');
+  await up(D(10), 69900, 'POS'); sp = await see(); assert.equal(sp.bills[M].amount, 69900, 'the same payee, at a new price'); assert.equal(billDates(sp, P).startsWith('9 '), true); assert.equal(sp.start_day, 10);
+  assert.equal((await s.call('POST', '/api/splits', { ...body, entry_id: id })).status, 400);
+  // Only subscriptions look for their payment.
+  await s.ok('POST', '/api/entries', { direction: 'out', label: 'Maid', amount: 90000, date: D(3) });
+  const maid = await s.ok('POST', '/api/splits', { name: 'Maid', category_id: 'groceries', start_month: M, members: [{ name: 'Neha', share: 30000 }] });
+  assert.deepEqual((await s.ok('GET', '/api/dues')).splits.find((x) => x.id === maid.id).bills, {});
 });

@@ -3,8 +3,9 @@ import { addDays, addMonths, indiaNow, dayName } from '../shared/dates.js';
 import { rupees } from '../shared/money.js';
 import { comparePayees, payeeKeys } from '../shared/labels.js';
 import { personKey } from '../shared/dues.js';
-import { periodOf, periodStart, periodEnd, periodShort } from '../shared/periods.js';
+import { billPeriod, billStart, billEnd, billShort } from '../shared/periods.js';
 import { listOwes } from './owes.js';
+import { syncBills } from './bills.js';
 
 const bad = (m, status = 400) => Object.assign(new Error(m), { status });
 
@@ -106,9 +107,11 @@ export async function listSplits(db) {
   const splits = await db.query('select * from splits where active order by created_at');
   const members = await db.query('select * from split_members where active order by sort, name');
   const pays = await db.query('select p.*, e.date, e.label from split_payments p left join entries e on e.id = p.entry_id');
+  const bills = await db.query('select b.split_id, b.month, e.id, e.date, e.amount, e.label from split_bills b join entries e on e.id = b.entry_id');
   const today = indiaNow().date;
   return splits.map((s) => {
-    const now = periodOf(today, s.start_day), from = s.start_month > now ? now : s.start_month;
+    s.bills = Object.fromEntries(bills.filter((b) => b.split_id === s.id).map((b) => [b.month, { id: b.id, date: b.date, amount: Number(b.amount), label: b.label }]));
+    const now = billPeriod(s, today), from = s.start_month > now ? now : s.start_month;
     const months = []; for (let m = now; m >= from && months.length < 36; m = addMonths(m, -1)) months.unshift(m);
     return { ...s, months, members: members.filter((m) => m.split_id === s.id).map((m) => ({ ...m, share: Number(m.share), paid: Object.fromEntries(pays.filter((p) => p.member_id === m.id).map((p) => [p.month, { id: p.id, entry_id: p.entry_id, date: p.date, amount: Number(p.amount), by: p.made_by, label: p.label }])) })) };
   });
@@ -116,6 +119,12 @@ export async function listSplits(db) {
 
 export async function saveSplit(db, id, b) {
   return db.tx(async (t) => {
+    // A new subscription begins with its first payment, which sets its dates and who it is paid to.
+    const [first] = !id && b.entry_id ? await t.query("select id, date, payee, vpa from entries where id = $1 and direction = 'out' and status = 'ok'", [b.entry_id]) : [];
+    if (!id && b.entry_id && !first) throw bad('Choose a payment that went out.');
+    if (first) b = { ...b, start_month: first.date.slice(0, 7), start_day: Number(first.date.slice(8)) };
+    // Another name or first month can mean other payments, so the ones found by themselves are looked for again.
+    if (id) await t.query("delete from split_bills b using splits s where s.id = b.split_id and s.id = $1 and b.made_by = 'auto' and (s.start_month <> $2 or s.name <> $3)", [id, b.start_month, b.name]);
     if (id) await t.query('update splits set name=$2, icon=$3, category_id=$4, start_month=$5, start_day=coalesce($6, start_day) where id=$1', [id, b.name, b.icon || '🔁', b.category_id || 'subscriptions', b.start_month, b.start_day ?? null]);
     else { id = randomUUID(); await t.query('insert into splits (id, name, icon, category_id, start_month, start_day) values ($1,$2,$3,$4,$5,$6)', [id, b.name, b.icon || '🔁', b.category_id || 'subscriptions', b.start_month || indiaNow().date.slice(0, 7), b.start_day || 1]); }
     const keep = [];
@@ -124,6 +133,11 @@ export async function saveSplit(db, id, b) {
       else { const mid = randomUUID(); await t.query('insert into split_members (id, split_id, name, share, sort) values ($1,$2,$3,$4,$5)', [mid, id, m.name, m.share, i]); keep.push(mid); }
     }
     await t.query('delete from split_members where split_id = $1 and not (id = any($2::uuid[]))', [id, keep]);
+    if (first) {
+      await t.query('delete from split_bills where entry_id = $1', [first.id]);
+      await t.query("insert into split_bills (split_id, month, entry_id, made_by) values ($1,$2,$3,'you')", [id, b.start_month, first.id]);
+      await t.query('update splits set keys = $2::text[] where id = $1', [id, payeeKeys(first)]);
+    }
     await matchSplits(t, null);
     return { id };
   });
@@ -131,12 +145,17 @@ export async function saveSplit(db, id, b) {
 
 /** Ticks off shares: money in, from that person, for exactly their share (or whole months of it). */
 export async function matchSplits(t, sinceDate) {
+  await syncBills(t); await tickShares(t, sinceDate); await syncBills(t);
+}
+async function tickShares(t, sinceDate) {
   const members = await t.query("select m.*, s.start_month, s.start_day, s.category_id from split_members m join splits s on s.id = m.split_id where m.active and s.active");
   if (!members.length) return;
+  const paidOn = await t.query('select b.split_id, b.month, e.date from split_bills b join entries e on e.id = b.entry_id');
+  for (const m of members) m.bills = Object.fromEntries(paidOn.filter((b) => b.split_id === m.split_id).map((b) => [b.month, { date: b.date }]));
   const start = members.map((m) => m.start_month).sort()[0];
   const from = sinceDate && sinceDate > `${start}-01` ? sinceDate : `${start}-01`;
   const money = await t.query(`select * from entries e where direction = 'in' and status = 'ok' and date >= $1 and not exists (select 1 from split_payments p where p.entry_id = e.id)
-    and not exists (select 1 from due_payments d where d.entry_id = e.id) and not exists (select 1 from offsets o where o.in_id = e.id) and pair_id is null order by date, time`, [from]);
+    and not exists (select 1 from due_payments d where d.entry_id = e.id) and not exists (select 1 from offsets o where o.in_id = e.id and not exists (select 1 from split_bills b where b.entry_id = o.out_id)) and pair_id is null order by date, time`, [from]);
   if (!money.length) return;
   const skips = new Set((await t.query('select * from split_skips')).map((s) => `${s.member_id}|${s.entry_id}`));
   const paid = new Set((await t.query('select member_id, month from split_payments')).map((p) => `${p.member_id}|${p.month}`));
@@ -152,7 +171,7 @@ export async function matchSplits(t, sinceDate) {
 }
 async function tick(t, m, e, count, paid, by) {
   // Money that comes a little before the first period starts is for that first period.
-  const at = periodOf(e.date, m.start_day), month = at < m.start_month ? m.start_month : at;
+  const at = billPeriod(m, e.date), month = at < m.start_month ? m.start_month : at;
   // This month first, then the oldest unpaid month, then months ahead.
   const order = [month]; for (let x = m.start_month; x < month; x = addMonths(x, 1)) order.push(x); for (let i = 1; i <= 12; i++) order.push(addMonths(month, i));
   for (const x of order) {
@@ -180,6 +199,7 @@ export async function markSplit(db, memberId, { month, entry_id }) {
       await t.query('update split_members set keys = $2::text[] where id = $1', [memberId, keys]);
       if (m.category_id) await t.query("update entries set category_id = $2, category_by = 'split' where id = $1", [entry_id, m.category_id]);
     }
+    await syncBills(t);
     return { ok: true };
   });
 }
@@ -190,6 +210,7 @@ export async function unmarkSplit(db, memberId, month) {
       await t.query('insert into split_skips (member_id, entry_id) values ($1,$2) on conflict do nothing', [memberId, g.entry_id]);
       await t.query("update entries set category_id = null, category_by = null where id = $1 and category_by = 'split' and not exists (select 1 from split_payments where entry_id = $1)", [g.entry_id]);
     }
+    await syncBills(t);
     return { ok: true };
   });
 }
@@ -217,9 +238,9 @@ export async function remindersFor(db, today = indiaNow().date) {
   }
   // A shared bill: on its last day, who still has to pay. Once the next period has started, a short summary of the one that ended.
   for (const s of await listSplits(db)) {
-    const p = periodOf(today, s.start_day), last = today === periodEnd(p, s.start_day), over = !last && today < addDays(periodStart(p, s.start_day), 7), ended = last ? p : addMonths(p, -1);
+    const p = billPeriod(s, today), last = today === billEnd(s, p), over = !last && today < addDays(billStart(s, p), 7), ended = last ? p : addMonths(p, -1);
     if ((!last && !over) || s.start_month > ended || !s.members.length) continue;
-    const late = s.members.filter((m) => !m.paid[ended]), when = periodShort(ended, s.start_day), url = `/dues/${s.id}`;
+    const late = s.members.filter((m) => !m.paid[ended]), when = billShort(s, ended), url = `/dues/${s.id}`;
     if (late.length) out.push({ key: `split:${s.id}:${ended}${over ? ':over' : ''}`, title: `${s.name}: ${late.length} of ${s.members.length} ${over ? 'did not pay' : 'still to pay'} for ${when}`, body: `${late.map((m) => m.name).join(', ')}. That's ${rupees(late.reduce((a, m) => a + m.share, 0))}.`, url });
     else if (over) out.push({ key: `split:${s.id}:${ended}:over`, title: `${s.name}: all paid for ${when}`, body: 'The next month has started.', url });
   }

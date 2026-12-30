@@ -71,4 +71,7 @@ export const STEPS = [
   `create table due_skips (person text not null, entry_id uuid not null references entries(id) on delete cascade, primary key (person, entry_id));`,
   // The day of the month a shared bill starts on. Its months are periods from that day.
   `alter table splits add column start_day int not null default 1 check (start_day between 1 and 31);`,
+  // Which payment paid a shared bill in each period. No entry means the person said there was none. `keys` is who a chosen payment went to, so the next one is recognised.
+  `create table split_bills (split_id uuid not null references splits(id) on delete cascade, month text not null, entry_id uuid unique references entries(id) on delete cascade, made_by text not null default 'auto', primary key (split_id, month));
+  alter table splits add column keys text[] not null default '{}';`,
 ];
