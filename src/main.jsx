@@ -17,6 +17,7 @@ import { Label } from './Label.jsx';
 import { Match } from './Match.jsx';
 import { Upload } from './Upload.jsx';
 import { Settings, IPhone, Themes } from './Settings.jsx';
+import { Logs } from './Logs.jsx';
 import { ready } from './heroes.jsx';
 import { useFresh, monthBefore } from './fresh.js';
 import { Pull } from './Pull.jsx';
@@ -64,7 +65,7 @@ function SignIn({ done, mail }) {
 }
 
 const NAV = [['/', 'home', 'Home', 'var(--flat)'], ['/payments', 'list', 'Payments', 'var(--extra)'], ['/calendar', 'calendar', 'Calendar', 'var(--in-fill)'], ['/banks', 'bank', 'Banks', 'var(--normal)'], ['/dues', 'due', 'Dues', 'var(--due-fill)']];
-const MORE = [['/label', 'tag', 'To label'], ['/match', 'swap', 'Cancel out'], ['/upload', 'upload', 'Add payments'], ['/settings', 'gear', 'Settings']];
+const MORE = [['/label', 'tag', 'To label'], ['/match', 'swap', 'Cancel out'], ['/upload', 'upload', 'Add payments'], ['/settings', 'gear', 'Settings'], ['/logs', 'log', 'Logs']];
 
 /** On a phone the bar scrolls sideways, and a small arrow shows on the side where there is more. */
 function Tabs({ path, children }) {
@@ -96,7 +97,7 @@ function Inside() {
   const value = useMemo(() => ({ base, off: live, setOff, month, setMonth, version, changed, say, look, setLook }), [base, live, setOff, month, version, changed, say, look]);
   if (!base) return <Loading error={error} />;
   const [, one, two] = path.split('/'), waiting = toLabel(base, month);
-  const screen = { '': <Home />, payments: <Payments query={query} />, calendar: <Calendar />, banks: two ? <Bank key={two} id={two} /> : <Banks />, dues: <Dues splitId={two} />, label: <Label />, match: <Match />, upload: <Upload />, settings: <Settings />, themes: <Themes />, iphone: <IPhone /> }[one] || <div className="main"><div className="card empty"><b>There is nothing at this address</b><Link className="btn go" to="/">Go home</Link></div></div>;
+  const screen = { '': <Home />, payments: <Payments query={query} />, calendar: <Calendar />, banks: two ? <Bank key={two} id={two} /> : <Banks />, dues: <Dues splitId={two} />, label: <Label />, match: <Match />, upload: <Upload />, settings: <Settings />, logs: <Logs />, themes: <Themes />, iphone: <IPhone /> }[one] || <div className="main"><div className="card empty"><b>There is nothing at this address</b><Link className="btn go" to="/">Go home</Link></div></div>;
   const here = (to) => (to === '/' ? path === '/' : path.startsWith(to) || (to === '/settings' && path === '/themes')) || undefined;
   return <App.Provider value={value}><Pull refresh={refresh} /><div className="frame">
     <nav className="nav" aria-label="Main"><div className="brand"><img src="/icon-192.png" alt="" /><span>My Expense Diary</span></div><Tabs path={path}>{NAV.map(([to, i, t, c]) => <Link key={to} to={to} aria-current={here(to) && 'page'} style={{ '--tab': c }}><Icon name={i} /><span>{t}</span>{to === '/' && waiting > 0 && <span className="dot only-phone" aria-label={`${waiting} to label`}>{waiting > 99 ? '99+' : waiting}</span>}</Link>)}{MORE.map(([to, i, t]) => <Link key={to} to={to} aria-current={here(to) && 'page'}><Icon name={i} /><span>{t}</span>{to === '/label' && waiting > 0 && <span className="dot">{waiting > 99 ? '99+' : waiting}</span>}</Link>)}</Tabs></nav>

@@ -43,7 +43,7 @@ test('two people never see or change each other’s data', async (t) => {
 
   // Bala's screens are empty.
   const base = (await b('GET', '/base')).data; assert.deepEqual(base.accounts, []); assert.equal(base.theme, 'classic');
-  for (const p of ['/base', '/summary?month=2026-12', '/dues', '/todo', '/imports', '/export.csv', '/entries?month=2026-12', '/phone-keys']) {
+  for (const p of ['/base', '/summary?month=2026-12', '/dues', '/todo', '/logs', '/imports', '/export.csv', '/entries?month=2026-12', '/phone-keys']) {
     const r = await b('GET', p); assert.equal(r.status, 200, p); assert.ok(!/Asha|Aman|12300|123\.00/.test(JSON.stringify(r.data)), p);
   }
 

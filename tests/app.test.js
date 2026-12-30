@@ -521,3 +521,17 @@ test('what is left to label is counted for each month, and matches the list on t
   assert.deepEqual(await off(), { [M]: 1, [P]: 1 }, 'only its own month goes down');
   assert.deepEqual(await off(`?off=${e.account_id}`), {}, 'a bank that is switched off is not counted');
 });
+test('the log says where each payment came from, once each', async () => {
+  const log = (q = '') => s.ok('GET', `/api/logs${q}`);
+  const m = pnbIn({ amt: '30.00', d: D(4), ref: '600000000801', from: 'ARJUN PILLAI' });
+  await sms(m, D(4)); await sms(m, D(4)); await sms(m.replace('Aval Bal 6000.00', 'Aval Bal 6000.0'), D(4));
+  let l = await log(); assert.equal(l.items.length, 1, 'the same payment, told three times'); assert.equal(l.items[0].kind, 'message'); assert.equal(l.items[0].pasted, false); assert.match(l.items[0].at, /^\d{4}-\d\d-\d\d \d\d:\d\d$/);
+  await s.ok('POST', '/api/paste', { text: pnbIn({ amt: '60.00', d: D(5), ref: '600000000802', from: 'RAHUL SHARMA' }) });
+  await s.ok('POST', '/api/entries', { direction: 'out', label: 'Tea', amount: 2000, date: D(5), cash: true });
+  await upload([row({ date: D(4), amount: 3000, direction: 'in', ref: '600000000801' }), row({ date: D(6), amount: 45000, payee: 'SHOP' })], { name: 'dec.pdf' });
+  l = await log(); assert.deepEqual(l.items.map((i) => i.kind), ['statement', 'hand', 'message', 'message']); assert.equal(l.items[2].pasted, true); assert.equal(l.items[3].file, 'dec.pdf'); assert.deepEqual([l.items[0].added, l.items[0].joined], [1, 1]);
+  assert.deepEqual((await s.ok('GET', `/api/logs/${l.items[0].id}`)).map((e) => [e.amount, e.by_message]), [[45000, false], [3000, true]]);
+  for (const [k, n] of [['message', 2], ['statement', 1], ['hand', 1]]) assert.equal((await log(`?show=${k}`)).items.length, n);
+  const part = await log('?limit=2'); assert.deepEqual([part.items.length, part.total], [2, 4]);
+  await s.ok('DELETE', `/api/entries/${l.items[3].id}`); assert.equal((await log()).items[3].status, 'removed');
+});

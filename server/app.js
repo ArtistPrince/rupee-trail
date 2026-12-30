@@ -6,6 +6,7 @@ import { takeMessage, takeStatement, answerAsk, splitFact, addByHand } from './i
 import { summary, stats, toDoCounts, withCounted } from './summary.js';
 import { listDues, addDue, payDue, duePayments, skipMatch, undoPay, reopenDue, listSplits, saveSplit, matchSplits, markSplit, unmarkSplit, remindersFor } from './dues.js';
 import { balances } from './balance.js';
+import { listLogs, listFile } from './logs.js';
 import { syncBills, freshBills, chooseBill } from './bills.js';
 import { listOwes, addOwe, payOwe, settle, undoOwe, reopenOwe, dropOwe } from './owes.js';
 import { publicKey, push, dailyReminders, goodEndpoint } from './push.js';
@@ -248,6 +249,10 @@ export function createApp(getDb, { send } = {}) {
     await matchSplits(db, null);
     return { tally, last: parts.length === 1 ? last : null };
   });
+
+  // ---- How each payment got here ----
+  get('/logs', (db, req) => listLogs(db, { show: String(req.query.show || ''), limit: Math.min(5000, Math.max(1, Number.parseInt(req.query.limit, 10) || 100)) }));
+  get('/logs/:id', (db, req) => listFile(db, id(req.params.id)));
 
   // ---- Accounts and categories ----
   patch('/accounts/:id', async (db, req) => {

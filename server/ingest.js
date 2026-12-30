@@ -98,7 +98,7 @@ export async function ingest(t, recs, { importId = null } = {}) {
   const nearby = (r) => [...new Set([...(byAmount.get(r.amount) || []), ...((r.ref && byRef.get(r.ref)) || [])])];
 
   const newEntries = [], newFacts = [], asks = [];
-  const addFact = (entryId, r) => newFacts.push([randomUUID(), entryId, r.source, importId, r.fingerprint, r.date, r.time || null, Boolean(r.timeApprox), r.amount, r.direction, r.ref || null, r.balance ?? null, r.bank || null, r.last4 || null, r.payee || null, r.vpa || null, maskNumbers(r.narration, r.ref) || null]);
+  const addFact = (entryId, r) => newFacts.push([randomUUID(), entryId, r.source, importId, r.fingerprint, r.date, r.time || null, Boolean(r.timeApprox), r.amount, r.direction, r.ref || null, r.balance ?? null, r.bank || null, r.last4 || null, r.payee || null, r.vpa || null, maskNumbers(r.narration, r.ref) || null, Boolean(r.pasted)]);
   const place = async (rec, last) => {
     const r = { ...rec, importId };
     const d = decide(r, nearby(r));
@@ -130,7 +130,7 @@ export async function ingest(t, recs, { importId = null } = {}) {
 
   const cols = ['id', 'direction', 'amount', 'date', 'time', 'account_id', 'label', 'label_by', 'category_id', 'category_by', 'payee', 'vpa', 'ref', 'channel', 'is_refund', 'status'];
   await insertMany(t, 'entries', cols, newEntries.map((e) => cols.map((c) => e[c])));
-  await insertMany(t, 'facts', ['id', 'entry_id', 'source', 'import_id', 'fingerprint', 'date', 'time', 'time_approx', 'amount', 'direction', 'ref', 'balance', 'bank', 'last4', 'payee', 'vpa', 'narration'], newFacts);
+  await insertMany(t, 'facts', ['id', 'entry_id', 'source', 'import_id', 'fingerprint', 'date', 'time', 'time_approx', 'amount', 'direction', 'ref', 'balance', 'bank', 'last4', 'payee', 'vpa', 'narration', 'pasted'], newFacts);
   for (const a of asks) await t.query('insert into asks (id, entry_id, other_ids, why) values ($1,$2,$3::uuid[],$4)', a);
   out.newAccounts = accounts.filter((a) => a.isNew).map((a) => a.id);
   if (refs.length) await linkByReference(t, refs);
@@ -172,7 +172,7 @@ export async function takeMessage(db, text, { sender = null, receivedAt = new Da
       if (twin.length) return { result: 'repeated' };
       fingerprint += `:${receivedAt.getTime()}`;
     }
-    const r = await ingest(t, [{ ...got, source: 'sms', fingerprint, narration: got.hint }]);
+    const r = await ingest(t, [{ ...got, source: 'sms', fingerprint, narration: got.hint, pasted: source === 'paste' }]);
     return { result: r.repeated ? 'repeated' : r.joined ? 'joined' : r.asked ? 'asked' : 'added', payment: { amount: got.amount, direction: got.direction, date: got.date, payee: got.payee }, source };
   });
 }

@@ -74,4 +74,6 @@ export const STEPS = [
   // Which payment paid a shared bill in each period. No entry means the person said there was none. `keys` is who a chosen payment went to, so the next one is recognised.
   `create table split_bills (split_id uuid not null references splits(id) on delete cascade, month text not null, entry_id uuid unique references entries(id) on delete cascade, made_by text not null default 'auto', primary key (split_id, month));
   alter table splits add column keys text[] not null default '{}';`,
+  // Whether a bank message was pasted in by the person, or came from the phone by itself.
+  `alter table facts add column pasted boolean not null default false;`,
 ];
