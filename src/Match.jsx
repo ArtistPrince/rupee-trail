@@ -70,7 +70,9 @@ export function Match() {
   const { drag, start, float } = useDrag(async (inn, to) => {
     const [kind, ...rest] = to.split(':'), id = rest.join(':');
     const target = kind === 'cat' ? { cat: base.categories.find((c) => c.id === id) } : kind === 'due' ? { due: dues.find((d) => d.key === id) } : { entry: outs.find((e) => e.id === id) };
-    if (Object.values(target)[0]) celebrate(await cancel(inn, target));
+    const [other] = Object.values(target); if (!other) return;
+    // Equal amounts cancel at once. Otherwise the person says how much.
+    if (kind === 'cat' || (other.left ?? other.remaining) === inn.remaining) celebrate(await cancel(inn, target)); else setPick({ entry: inn, first: target });
   });
   const dueRows = <section className="rows" style={{ marginBottom: 12 }}>{dues.map((d) => <button key={d.key} data-drop={`due:${d.key}`} className="row target" style={{ '--c': 'var(--due-fill)' }} onClick={() => setPick({ due: d })}><div className="badge">🤝</div><div style={{ minWidth: 0 }}><b>{d.person} owes you</b><small><span>{aboutDue(d)}</span></small></div><div className="amt num due">{rupees(d.left)}</div></button>)}</section>;
   return <div className="main">

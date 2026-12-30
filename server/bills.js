@@ -47,7 +47,9 @@ export async function syncBills(t) {
     if (there.has(pair(w))) continue;
     const [{ i, o }] = await t.query(`with used as (select in_id as id, amount from offsets union all select out_id, amount from offsets union all select entry_id, amount from dues where entry_id is not null and status <> 'dropped' union all select entry_id, amount from due_payments where entry_id is not null)
       select (select amount from entries where id = $1) - coalesce((select sum(amount) from used where id = $1), 0) as i, (select amount from entries where id = $2) - coalesce((select sum(amount) from used where id = $2), 0) as o`, [w.in_id, w.out_id]);
-    const amount = Math.min(Number(w.amount), Number(i), Number(o));
+    // What was already cancelled for the months this payment covers, perhaps all against one bill, is not cancelled again.
+    const [{ due }] = await t.query(`select (select coalesce(sum(p.amount), 0) from split_payments p where p.entry_id = $1) - (select coalesce(sum(x.amount), 0) from offsets x where x.in_id = $1 and x.out_id in (select entry_id from split_bills)) as due`, [w.in_id]);
+    const amount = Math.min(Number(w.amount), Number(i), Number(o), Number(due));
     if (amount > 0) await t.query("insert into offsets (id, in_id, out_id, amount, made_by) values ($1,$2,$3,$4,'split') on conflict do nothing", [randomUUID(), w.in_id, w.out_id, amount]);
   }
 }

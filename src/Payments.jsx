@@ -4,7 +4,7 @@ import { dayName, monthName } from '../shared/dates.js';
 import { useApp, useLoad, useAction, api, go, Icon, Sheet, Switch, Seg, Loading, Amount, BankFilter, Top, Link, offQuery, accountName } from './lib.jsx';
 import { byPerson, personKey, samePeople } from '../shared/dues.js';
 import { MonthPick } from './Home.jsx';
-import { CancelSheet } from './Cancel.jsx';
+import { CancelSheet, ChangeSheet } from './Cancel.jsx';
 
 export function Row({ e, base, onOpen, showBank = true, day }) {
   const c = base.categories.find((x) => x.id === e.category_id), a = base.accounts.find((x) => x.id === e.account_id), part = e.remaining < e.amount;
@@ -53,11 +53,12 @@ export function CategoryPick({ value, set, direction }) {
 
 const FROM = { sms: 'Bank message', bank: 'Bank statement', app: 'UPI app statement', hand: 'Added by hand' };
 export function EntrySheet({ id, onClose }) {
-  const { data: e, error } = useLoad(`/entries/${id}`), [cancel, setCancel] = useState(false);
+  const { data: e, error } = useLoad(`/entries/${id}`), [cancel, setCancel] = useState(false), [change, setChange] = useState(null);
   if (e && cancel) return <CancelSheet entry={e} onClose={() => setCancel(false)} />;
-  return <Sheet title="Payment" onClose={onClose}>{e ? <EntryForm key={e.id} e={e} onClose={onClose} onCancel={() => setCancel(true)} /> : <Loading error={error} />}</Sheet>;
+  if (e && change) return <ChangeSheet e={e} o={change} onClose={() => setChange(null)} />;
+  return <Sheet title="Payment" onClose={onClose}>{e ? <EntryForm key={e.id} e={e} onClose={onClose} onCancel={() => setCancel(true)} onChange={setChange} /> : <Loading error={error} />}</Sheet>;
 }
-function EntryForm({ e, onClose, onCancel }) {
+function EntryForm({ e, onClose, onCancel, onChange }) {
   const { base, say } = useApp(), [run, busy] = useAction();
   const [label, setLabel] = useState(e.label || ''), [cat, setCat] = useState(e.category_id), [note, setNote] = useState(e.note || ''), [keep, setKeep] = useState(false), [due, setDue] = useState(false);
   const a = base.accounts.find((x) => x.id === e.account_id), known = e.payee || e.vpa;
@@ -77,7 +78,7 @@ function EntryForm({ e, onClose, onCancel }) {
       {e.direction === 'out' && <>{e.dues.map((d) => <div key={d.id} className={`note ${d.status === 'cleared' ? 'in' : 'due'}`}>{d.status === 'cleared' ? `${d.person} paid back ${rupees(d.amount)}.` : `${d.person} owes you ${rupees(d.amount)}${d.due_on ? `, due ${dayName(d.due_on)}` : ''}.`} <Link to="/dues"><b>Open Dues</b></Link></div>)}
         {due ? <DueForm entry={e} onDone={() => setDue(false)} /> : e.remaining > 0 && <button className="btn due wide" onClick={() => setDue(true)}>Someone owes me for this</button>}</>}
       {e.remaining > 0 && <button className="btn wide" onClick={onCancel}><Icon name="swap" />{e.direction === 'in' ? 'Cancel this against an expense' : 'Cancel this against money in'}</button>}
-      {e.offsets.map((o) => <div className="note" key={o.id} style={{ display: 'flex', justifyContent: 'space-between', gap: 12, alignItems: 'center' }}><span>{rupees(o.amount)} cancelled against {o.label || o.payee || 'a payment'} on {dayName(o.date)}{o.made_by === 'auto' ? ', because it came straight back' : o.made_by === 'split' ? ', as a share of this bill' : ''}.</span><button className="textbtn" onClick={() => run(() => api('DELETE', `/offsets/${o.id}`), 'They count separately again.')}>Undo</button></div>)}
+      {e.offsets.map((o) => <div className="note" key={o.id} style={{ display: 'flex', justifyContent: 'space-between', gap: 12, alignItems: 'center' }}><span>{rupees(o.amount)} cancelled against {o.label || o.payee || 'a payment'} on {dayName(o.date)}{o.made_by === 'auto' ? ', because it came straight back' : o.made_by === 'split' ? ', as a share of this bill' : ''}.</span><button className="textbtn" onClick={() => onChange(o)}>Change</button><button className="textbtn" onClick={() => run(() => api('DELETE', `/offsets/${o.id}`), 'They count separately again.')}>Undo</button></div>)}
       {e.direction === 'in' && <div><Switch on={e.is_refund || Boolean(lowers)} fixed={Boolean(lowers)} set={(v) => run(() => api('PATCH', `/entries/${e.id}`, { is_refund: v }))}>This is a refund, not earning</Switch>{lowers && <p className="soft small">Always on, because this is {e.bill ? `${e.bill.person}'s share of ${e.bill.name}` : `under ${lowers}`}. It lowers that spending.</p>}</div>}
       {base.accounts.length > 1 && e.channel !== 'Cash' && <label className="field"><span>Bank account</span><select className="input" value={e.account_id || ''} onChange={(x) => run(() => api('PATCH', `/entries/${e.id}`, { account_id: x.target.value || null }), 'Moved.')}><option value="">No account</option>{base.accounts.map((x) => <option key={x.id} value={x.id}>{accountName(x)}</option>)}</select></label>}
       <div className="field"><span>Where this came from</span>{e.facts.map((f) => <div key={f.id} className="note" style={{ display: 'flex', justifyContent: 'space-between', gap: 12, alignItems: 'center' }}><span style={{ minWidth: 0, overflowWrap: 'anywhere' }}><b>{FROM[f.source]}</b>{f.file ? `, ${f.file}` : ''}{f.ref ? <><br /><span className="soft">Reference {f.ref}</span></> : null}{f.narration ? <><br /><span className="soft">{f.narration}</span></> : null}</span>{e.facts.length > 1 && <button className="textbtn" onClick={() => run(() => api('POST', `/facts/${f.id}/split`), 'It is its own payment now.')}>Not the same</button>}</div>)}{e.facts.length > 1 && <span style={{ fontWeight: 400 }}>These {e.facts.length} records are one payment, counted once.</span>}</div>

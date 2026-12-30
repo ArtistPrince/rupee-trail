@@ -57,7 +57,7 @@ export async function payDue(db, ids, { entry_id, amount } = {}) {
     if (entry_id) {
       const [e] = await t.query("select e.*, coalesce((select sum(amount) from due_payments p where p.entry_id = e.id), 0)::bigint + coalesce((select sum(amount) from offsets o where o.in_id = e.id), 0)::bigint as used from entries e where id = $1 and direction = 'in'", [entry_id]);
       if (!e) throw bad('Choose money that came in.');
-      take = Math.min(left, Number(e.amount) - Number(e.used)); on = e.date;
+      take = Math.min(take, Number(e.amount) - Number(e.used)); on = e.date;
     }
     take = Math.min(take, left);
     if (take <= 0) throw bad('That money has already been used for something else.');
@@ -108,7 +108,7 @@ export async function listSplits(db) {
   const members = await db.query('select * from split_members where active order by sort, name');
   const pays = await db.query('select p.*, e.date, e.label from split_payments p left join entries e on e.id = p.entry_id');
   const bills = await db.query('select b.split_id, b.month, e.id, e.date, e.amount, e.label from split_bills b join entries e on e.id = b.entry_id');
-  const loose = await db.query(LOOSE), today = indiaNow().date;
+  const loose = await looseMoney(db), today = indiaNow().date;
   return splits.map((s) => {
     s.bills = Object.fromEntries(bills.filter((b) => b.split_id === s.id).map((b) => [b.month, { id: b.id, date: b.date, amount: Number(b.amount), label: b.label }]));
     const now = billPeriod(s, today), from = s.start_month > now ? now : s.start_month;
@@ -147,31 +147,41 @@ export async function saveSplit(db, id, b) {
 export async function matchSplits(t, sinceDate) {
   await syncBills(t); await tickCancelled(t); await tickShares(t, sinceDate); await syncBills(t);
 }
-/** Brings the shared bills up to date with what was cancelled, one at a time. */
-export async function settleSplits(t) { await t.query('select id from splits order by id for update'); await syncBills(t); await tickCancelled(t); await syncBills(t); }
-export const freshSplits = (db) => db.tx(settleSplits);
+/** Brings the shared bills up to date with what was cancelled, one at a time. `now` is what the person has just cancelled: { in, out, basis }. */
+export async function settleSplits(t, now = null) { await t.query('select id from splits order by id for update'); await syncBills(t); await tickCancelled(t, now); await syncBills(t); }
+export const freshSplits = (db) => db.tx((t) => settleSplits(t));
 
 /** Money in that the person cancelled by hand against a shared bill's payment, and that nobody is ticked for in that bill's month. */
-const LOOSE = `select i.*, b.split_id, b.month as bill_month, o.amount as cancelled from offsets o join split_bills b on b.entry_id = o.out_id join entries i on i.id = o.in_id and i.status = 'ok'
-  where o.made_by = 'you' and not exists (select 1 from split_payments p join split_members m on m.id = p.member_id where p.entry_id = i.id and m.split_id = b.split_id and p.month = b.month) order by i.date, o.created_at`;
+const LOOSE = `o.made_by = 'you' and not exists (select 1 from split_payments p join split_members m on m.id = p.member_id where p.entry_id = i.id and m.split_id = b.split_id and p.month = b.month)`;
+const looseMoney = (t, now) => t.query(`select i.*, b.split_id, b.month as bill_month, o.id as offset_id, o.out_id, o.amount as cancelled,
+    i.amount - (select sum(amount) from offsets x where x.in_id = i.id) as spare, (select amount from entries where id = o.out_id) - (select sum(amount) from offsets x where x.out_id = o.out_id) as room from offsets o join split_bills b on b.entry_id = o.out_id join entries i on i.id = o.in_id and i.status = 'ok'
+  where (${LOOSE}) ${now ? 'or (o.in_id = $1 and o.out_id = $2)' : ''} order by i.date, o.created_at`, now ? [now.in, now.out] : []);
 /** Cancelling by hand is the person's own word, so it ticks the friend it came from, even if that match was turned down before.
  * The bill it was cancelled against is the first month it pays for. Money for several months goes on from there. */
-async function tickCancelled(t) {
-  for (const e of await t.query(LOOSE)) {
+async function tickCancelled(t, now) {
+  for (const e of await looseMoney(t, now)) {
+    const chosen = now && e.id === now.in && e.out_id === now.out;
     const members = await t.query('select m.*, s.start_month, s.start_day, s.category_id from split_members m join splits s on s.id = m.split_id where m.split_id = $1 and m.active and s.active', [e.split_id]);
     const keys = payeeKeys(e), known = members.filter((m) => m.keys.some((k) => keys.includes(k))), fits = known.length ? known : members.filter((m) => samePerson(m.name, e));
     const [mine] = await t.query('select p.member_id from split_payments p join split_members x on x.id = p.member_id where p.entry_id = $1 and x.split_id = $2 limit 1', [e.id, e.split_id]);
     const m = mine ? members.find((x) => x.id === mine.member_id) : fits.length === 1 ? fits[0] : null;
-    if (!m || Number(e.amount) < Number(m.share)) continue;
+    if (!m) continue;
     const had = await t.query('select month, entry_id from split_payments where member_id = $1', [m.id]), at = had.find((p) => p.month === e.bill_month);
-    if (at?.entry_id) continue;
-    // It may have been counted for other months, so it is given out again from this bill on.
-    await t.query('delete from split_payments where member_id = $1 and entry_id = $2', [m.id, e.id]);
+    if (at?.entry_id && at.entry_id !== e.id) continue;
+    // Months whose own bill this money was cancelled against stay as they are. The rest is given out again from this bill on.
+    const own = await t.query('select b.month, o.amount from offsets o join split_bills b on b.entry_id = o.out_id where o.in_id = $1 and b.split_id = $2 and b.month <> $3', [e.id, e.split_id, e.bill_month]);
+    const kept = own.map((x) => x.month), part = Number(e.spare) > 0 && Number(e.room) > 0;
+    // Money left over on both sides means that only a part was meant.
+    const basis = chosen ? now.basis : part ? Number(e.cancelled) : Number(e.amount) - own.reduce((n, x) => n + Number(x.amount), 0), enough = basis >= Number(m.share);
+    if (!enough && !chosen) continue;
+    if (chosen) await t.query("update offsets set made_by = 'you' where id = $1", [e.offset_id]);
+    await t.query('delete from split_payments where member_id = $1 and entry_id = $2 and not (month = any($3::text[]))', [m.id, e.id, kept]);
+    if (!enough) continue;
     // Marked as paid without a payment before: this is the payment.
     if (at) await t.query('delete from split_payments where member_id = $1 and month = $2', [m.id, e.bill_month]);
     await t.query('delete from split_skips where member_id = $1 and entry_id = $2', [m.id, e.id]);
-    const n = Number(e.amount) / Number(m.share);
-    await tick(t, m, e, Number.isInteger(n) && n <= 12 ? n : 1, new Set(had.filter((p) => p !== at && p.entry_id !== e.id).map((p) => `${m.id}|${p.month}`)), 'you', e.bill_month);
+    const n = basis / Number(m.share);
+    await tick(t, m, e, Number.isInteger(n) && n <= 12 ? n : 1, new Set(had.filter((p) => p !== at && (p.entry_id !== e.id || kept.includes(p.month))).map((p) => `${m.id}|${p.month}`)), 'you', e.bill_month);
   }
 }
 async function tickShares(t, sinceDate) {
@@ -240,8 +250,9 @@ export async function shareOf(t, inId, outId) {
 }
 export async function unmarkSplit(db, memberId, month) {
   return db.tx(async (t) => {
-    // One payment can cover several months. Turning it down for one takes back the later ones too.
-    const gone = await t.query('delete from split_payments where member_id = $1 and (month = $2 or (month > $2 and entry_id = (select entry_id from split_payments where member_id = $1 and month = $2))) returning entry_id', [memberId, month]);
+    // One payment can cover several months. Turning it down for one takes back the later ones too, unless they were cancelled against a bill of their own.
+    const gone = await t.query(`delete from split_payments d where member_id = $1 and (month = $2 or (month > $2 and entry_id = (select entry_id from split_payments where member_id = $1 and month = $2)
+      and not exists (select 1 from offsets o join split_bills b on b.entry_id = o.out_id join split_members m on m.split_id = b.split_id where m.id = $1 and b.month = d.month and o.in_id = d.entry_id))) returning entry_id`, [memberId, month]);
     for (const g of gone) if (g.entry_id) {
       await t.query('insert into split_skips (member_id, entry_id) values ($1,$2) on conflict do nothing', [memberId, g.entry_id]);
       await t.query("update entries set category_id = null, category_by = null where id = $1 and category_by = 'split' and not exists (select 1 from split_payments where entry_id = $1)", [g.entry_id]);

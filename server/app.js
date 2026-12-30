@@ -4,8 +4,9 @@ import { insertMany, spaceOf } from './db.js';
 import { login, logout, signUp, signedIn, forgot, reset, checkPassword, changePassword, newPhoneKey, phoneKey, sha } from './auth.js';
 import { takeMessage, takeStatement, answerAsk, splitFact, addByHand } from './ingest.js';
 import { summary, stats, toDoCounts, withCounted } from './summary.js';
-import { listDues, addDue, payDue, duePayments, skipMatch, undoPay, reopenDue, listSplits, saveSplit, matchSplits, freshSplits, settleSplits, shareOf, markSplit, unmarkSplit, remindersFor } from './dues.js';
+import { listDues, addDue, payDue, duePayments, skipMatch, undoPay, reopenDue, listSplits, saveSplit, matchSplits, freshSplits, markSplit, unmarkSplit, remindersFor } from './dues.js';
 import { balances } from './balance.js';
+import { addOffset, changeOffset, dropOffset } from './offsets.js';
 import { listLogs, listFile } from './logs.js';
 import { syncBills, chooseBill } from './bills.js';
 import { listOwes, addOwe, payOwe, settle, undoOwe, reopenOwe, dropOwe } from './owes.js';
@@ -135,15 +136,16 @@ export function createApp(getDb, { send } = {}) {
   get('/entries/:id', async (db, req) => {
     const [e] = await db.query('select * from entries where id = $1', [id(req.params.id)]);
     if (!e) throw bad('That payment was not found.', 404);
-    const [facts, offsets, dues, pair, bill] = await Promise.all([
+    const [facts, offsets, dues, pair, bill, back] = await Promise.all([
       db.query('select f.id, f.source, f.date, f.time, f.time_approx, f.payee, f.ref, f.narration, i.name as file from facts f left join imports i on i.id = f.import_id where entry_id = $1 order by f.created_at', [e.id]),
-      db.query("select o.id, o.amount, o.made_by, x.id as other_id, x.label, x.payee, x.date, x.amount as other_amount, x.direction from offsets o join entries x on x.id = case when o.in_id = $1 then o.out_id else o.in_id end where o.in_id = $1 or o.out_id = $1", [e.id]),
+      db.query("select o.id, o.amount, o.made_by, x.id as other_id, x.label, x.payee, x.date, x.amount as other_amount, x.direction, (x.amount - (select coalesce(sum(amount), 0) from offsets y where y.in_id = x.id or y.out_id = x.id) - (select coalesce(sum(amount), 0) from dues d where d.entry_id = x.id and d.status <> 'dropped') - (select coalesce(sum(amount), 0) from due_payments p where p.entry_id = x.id))::bigint as other_free from offsets o join entries x on x.id = case when o.in_id = $1 then o.out_id else o.in_id end where o.in_id = $1 or o.out_id = $1", [e.id]),
       db.query("select id, person, amount, due_on, status from dues where entry_id = $1 and status <> 'dropped'", [e.id]),
       e.pair_id ? db.query('select e.id, a.bank, a.last4, a.name from entries e left join accounts a on a.id = e.account_id where e.id = $1', [e.pair_id]) : [],
       db.query('select s.name, m.name as person from split_payments p join split_members m on m.id = p.member_id join splits s on s.id = m.split_id where p.entry_id = $1 limit 1', [e.id]),
+      db.query('select coalesce(sum(amount), 0)::bigint as n from due_payments where entry_id = $1', [e.id]),
     ]);
-    const used = offsets.reduce((s, o) => s + Number(o.amount), 0) + dues.reduce((s, d) => s + Number(d.amount), 0);
-    return { ...e, amount: Number(e.amount), remaining: Math.max(0, Number(e.amount) - used), facts, offsets: offsets.map((o) => ({ ...o, amount: Number(o.amount), other_amount: Number(o.other_amount) })), dues: dues.map((d) => ({ ...d, amount: Number(d.amount) })), pair: pair[0] || null, bill: bill[0] || null };
+    const used = Number(back[0].n) + offsets.reduce((s, o) => s + Number(o.amount), 0) + dues.reduce((s, d) => s + Number(d.amount), 0);
+    return { ...e, amount: Number(e.amount), remaining: Math.max(0, Number(e.amount) - used), facts, offsets: offsets.map((o) => ({ ...o, amount: Number(o.amount), other_amount: Number(o.other_amount), other_free: Number(o.other_free) })), dues: dues.map((d) => ({ ...d, amount: Number(d.amount) })), pair: pair[0] || null, bill: bill[0] || null };
   });
   post('/entries', async (db, req) => {
     const b = req.body || {};
@@ -189,26 +191,9 @@ export function createApp(getDb, { send } = {}) {
   post('/facts/:id/split', (db, req) => splitFact(db, id(req.params.id)));
 
   // ---- Cancelling money in against an expense ----
-  post('/offsets', async (db, req) => db.tx(async (t) => {
-    const a = id(req.body?.in_id), b = id(req.body?.out_id);
-    const left = async (x, dir) => {
-      const [e] = await t.query(`select e.id, e.amount - coalesce((select sum(amount) from offsets o where o.in_id = e.id or o.out_id = e.id), 0) - coalesce((select sum(amount) from dues d where d.entry_id = e.id and d.status <> 'dropped'), 0) - coalesce((select sum(amount) from due_payments p where p.entry_id = e.id), 0) as free from entries e where id = $1 and direction = $2 and status = 'ok' for update`, [x, dir]);
-      if (!e) throw bad(dir === 'in' ? 'Choose money that came in.' : 'Choose a payment that went out.');
-      return Number(e.free);
-    };
-    const amount = Math.min(await left(a, 'in'), await left(b, 'out'));
-    if (amount <= 0) throw bad('One of these is already fully used.');
-    const [x] = await t.query('insert into offsets (id, in_id, out_id, amount) values ($1,$2,$3,$4) on conflict (in_id, out_id) do update set amount = offsets.amount + excluded.amount returning id', [randomUUID(), a, b, amount]);
-    await settleSplits(t);
-    return { id: x.id, amount, bill: await shareOf(t, a, b) };
-  }));
-  del('/offsets/:id', async (db, req) => {
-    // One made by a shared bill is there because that person is ticked, so they are unticked with it.
-    const ticks = await db.query("select p.member_id, p.month from offsets o join split_payments p on p.entry_id = o.in_id join split_members m on m.id = p.member_id join split_bills b on b.split_id = m.split_id and b.month = p.month and b.entry_id = o.out_id where o.id = $1 and o.made_by = 'split'", [id(req.params.id)]);
-    for (const k of ticks) await unmarkSplit(db, k.member_id, k.month);
-    await db.query('delete from offsets where id = $1', [id(req.params.id)]);
-    return { ok: true };
-  });
+  post('/offsets', (db, req) => addOffset(db, id(req.body?.in_id), id(req.body?.out_id), req.body?.amount == null ? null : paise(req.body.amount)));
+  patch('/offsets/:id', (db, req) => changeOffset(db, id(req.params.id), paise(req.body?.amount)));
+  del('/offsets/:id', (db, req) => dropOffset(db, id(req.params.id)));
 
   // ---- Things waiting for an answer ----
   get('/todo', async (db) => {
