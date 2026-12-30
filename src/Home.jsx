@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { rupees } from '../shared/money.js';
 import { addMonths, monthName, dayName } from '../shared/dates.js';
-import { useApp, useLoad, useAction, api, go, Link, Icon, Count, Loading, BankFilter, offQuery, accountName, waitingFor } from './lib.jsx';
+import { useApp, useLoad, useAction, api, go, Link, Icon, Count, Loading, BankFilter, offQuery, accountName, waitingFor, toLabel } from './lib.jsx';
 import { MonthsChart } from './charts.jsx';
 import { Stats } from './Stats.jsx';
 import { HEROES } from './heroes.jsx';
@@ -19,9 +19,9 @@ export function Home() {
   if (!s) return <Loading error={error} />;
   const nothing = !s.now.spent && !s.now.earned && !s.now.invested && !s.now.moved && s.months.length <= 1;
   const then = s.current ? s.beforeSoFar : s.before, p = percent(s.now.spent, then.spent), more = s.now.spent - then.spent, prevName = monthName(s.prev).split(' ')[0];
-  const waiting = waitingFor(base);
+  const waiting = waitingFor(base, month), left = toLabel(base, month);
   const Top = HEROES[look] || HEROES.classic, own = nothing ? ['tiles'] : Top.owns || [];
-  const todo = waiting > 0 ? { title: waiting === 1 ? '1 thing needs a look' : `${waiting} things need a look`, text: [base.todo.unlabelled && `${base.todo.unlabelled} to label`, base.todo.asks && `${base.todo.asks} possible ${base.todo.asks === 1 ? 'repeat' : 'repeats'}`, base.accounts.length > 1 && base.todo.accounts && `${base.todo.accounts} new ${base.todo.accounts === 1 ? 'account' : 'accounts'}`, base.todo.unread && `${base.todo.unread} unread ${base.todo.unread === 1 ? 'message' : 'messages'}`].filter(Boolean).join(', ') } : null;
+  const todo = waiting > 0 ? { title: waiting === 1 ? '1 thing needs a look' : `${waiting} things need a look`, text: [left && `${left} to label in ${monthName(month).split(' ')[0]}`, base.todo.asks && `${base.todo.asks} possible ${base.todo.asks === 1 ? 'repeat' : 'repeats'}`, base.accounts.length > 1 && base.todo.accounts && `${base.todo.accounts} new ${base.todo.accounts === 1 ? 'account' : 'accounts'}`, base.todo.unread && `${base.todo.unread} unread ${base.todo.unread === 1 ? 'message' : 'messages'}`].filter(Boolean).join(', ') } : null;
   const say = p === null ? (nothing ? 'Upload a statement or connect your bank messages to begin.' : `There is nothing from ${prevName} to compare with yet.`) : more === 0 ? `The same as ${prevName}${s.current ? ' by this day' : ''}.` : <><b>{Math.abs(p)}% {more > 0 ? 'more' : 'less'}</b> than {prevName}{s.current ? ' by this day' : ''}, a difference of {rupees(Math.abs(more))}.{s.current && s.before.spent > 0 && ` All of ${prevName} came to ${rupees(s.before.spent)}.`}</>;
   const where = !nothing && <Where s={s} base={base} dots={look === 'dial'} />;
 

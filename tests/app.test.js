@@ -512,3 +512,12 @@ test('a new subscription starts from its first payment, and the next ones to the
   const maid = await s.ok('POST', '/api/splits', { name: 'Maid', category_id: 'groceries', start_month: M, members: [{ name: 'Neha', share: 30000 }] });
   assert.deepEqual((await s.ok('GET', '/api/dues')).splits.find((x) => x.id === maid.id).bills, {});
 });
+test('what is left to label is counted for each month, and matches the list on the page', async () => {
+  const P = addMonths(M, -1), off = async (q = '') => (await s.ok('GET', `/api/base${q}`)).todo.months;
+  const need = async (m) => (await s.ok('GET', `/api/entries?month=${m}`)).filter((e) => e.bucket !== 'none' && e.remaining > 0 && (!e.label || (!e.category_id && !e.is_refund))).length;
+  await upload([row({ date: D(2), amount: 11100, narration: 'POS A1' }), row({ date: D(3), amount: 22200, narration: 'POS B2' }), row({ date: `${P}-05`, amount: 33300, narration: 'POS C3' })]);
+  assert.deepEqual(await off(), { [M]: 2, [P]: 1 }); assert.deepEqual([await need(M), await need(P)], [2, 1]);
+  const e = (await list()).find((x) => x.amount === 11100); await s.ok('PATCH', `/api/entries/${e.id}`, { label: 'Tea', category_id: 'groceries' });
+  assert.deepEqual(await off(), { [M]: 1, [P]: 1 }, 'only its own month goes down');
+  assert.deepEqual(await off(`?off=${e.account_id}`), {}, 'a bank that is switched off is not counted');
+});

@@ -7,7 +7,7 @@ import './styles.css';
 import './themes.css';
 import { indiaNow } from '../shared/dates.js';
 import { THEMES } from '../shared/themes.js';
-import { api, App, useRoute, Link, Icon, Waves, Loading, Seg, waitingFor } from './lib.jsx';
+import { api, App, useRoute, Link, Icon, Waves, Loading, Seg, toLabel, offQuery } from './lib.jsx';
 import { Home } from './Home.jsx';
 import { Payments } from './Payments.jsx';
 import { Calendar } from './Calendar.jsx';
@@ -86,7 +86,7 @@ function Inside() {
   const changed = useCallback(() => setVersion((v) => v + 1), []);
   const say = useCallback((text, act) => setToast({ text, act, id: Math.random() }), []);
   const setOff = useCallback((v) => { keepOff(v); localStorage.setItem('off', JSON.stringify(v)); }, []);
-  useEffect(() => { let live = true; api('GET', '/base').then((b) => { if (live) { setBase(b); setError(null); } }, (e) => live && setError(e.message)); return () => { live = false; }; }, [version]);
+  useEffect(() => { let live = true; api('GET', `/base?${offQuery(off).slice(1)}`).then((b) => { if (live) { setBase(b); setError(null); } }, (e) => live && setError(e.message)); return () => { live = false; }; }, [version, off]);
   // The look can also be changed from another device.
   useEffect(() => { let live = true; if (base?.theme && base.theme !== look) ready(base.theme).then(() => live && setLook(base.theme), () => {}); return () => { live = false; }; }, [base?.theme]); // eslint-disable-line
   useEffect(() => wear(look), [look]);
@@ -95,11 +95,11 @@ function Inside() {
   const live = useMemo(() => (base ? off.filter((x) => base.accounts.some((a) => a.id === x)) : off), [off, base]);
   const value = useMemo(() => ({ base, off: live, setOff, month, setMonth, version, changed, say, look, setLook }), [base, live, setOff, month, version, changed, say, look]);
   if (!base) return <Loading error={error} />;
-  const [, one, two] = path.split('/'), waiting = waitingFor(base);
+  const [, one, two] = path.split('/'), waiting = toLabel(base, month);
   const screen = { '': <Home />, payments: <Payments query={query} />, calendar: <Calendar />, banks: two ? <Bank key={two} id={two} /> : <Banks />, dues: <Dues splitId={two} />, label: <Label />, match: <Match />, upload: <Upload />, settings: <Settings />, themes: <Themes />, iphone: <IPhone /> }[one] || <div className="main"><div className="card empty"><b>There is nothing at this address</b><Link className="btn go" to="/">Go home</Link></div></div>;
   const here = (to) => (to === '/' ? path === '/' : path.startsWith(to) || (to === '/settings' && path === '/themes')) || undefined;
   return <App.Provider value={value}><Pull refresh={refresh} /><div className="frame">
-    <nav className="nav" aria-label="Main"><div className="brand"><img src="/icon-192.png" alt="" /><span>My Expense Diary</span></div><Tabs path={path}>{NAV.map(([to, i, t, c]) => <Link key={to} to={to} aria-current={here(to) && 'page'} style={{ '--tab': c }}><Icon name={i} /><span>{t}</span>{to === '/' && waiting > 0 && <span className="dot only-phone" aria-label={`${waiting} to look at`}>{waiting > 99 ? '99+' : waiting}</span>}</Link>)}{MORE.map(([to, i, t]) => <Link key={to} to={to} aria-current={here(to) && 'page'}><Icon name={i} /><span>{t}</span>{to === '/label' && waiting > 0 && <span className="dot">{waiting > 99 ? '99+' : waiting}</span>}</Link>)}</Tabs></nav>
+    <nav className="nav" aria-label="Main"><div className="brand"><img src="/icon-192.png" alt="" /><span>My Expense Diary</span></div><Tabs path={path}>{NAV.map(([to, i, t, c]) => <Link key={to} to={to} aria-current={here(to) && 'page'} style={{ '--tab': c }}><Icon name={i} /><span>{t}</span>{to === '/' && waiting > 0 && <span className="dot only-phone" aria-label={`${waiting} to label`}>{waiting > 99 ? '99+' : waiting}</span>}</Link>)}{MORE.map(([to, i, t]) => <Link key={to} to={to} aria-current={here(to) && 'page'}><Icon name={i} /><span>{t}</span>{to === '/label' && waiting > 0 && <span className="dot">{waiting > 99 ? '99+' : waiting}</span>}</Link>)}</Tabs></nav>
     <main key={one}>{screen}</main>
     {toast && <div className="toast" role="status" key={toast.id}><span>{toast.text}</span>{toast.act && <button onClick={() => { toast.act.run(); setToast(null); }}>{toast.act.text}</button>}</div>}
   </div></App.Provider>;

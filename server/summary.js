@@ -46,7 +46,7 @@ export async function summary(db, { month, off = [] }) {
   const cut = current ? Number(today.slice(8)) : 31;
   const q = (sql, more = []) => db.query(withCounted(sql), [off, ...more]);
 
-  const [byMonth, byCategory, byDay, payees, byAccount, biggest, small, todo] = await Promise.all([
+  const [byMonth, byCategory, byDay, payees, byAccount, biggest, small] = await Promise.all([
     q(`select month, bucket, sum(value)::bigint as v, coalesce(sum(value) filter (where day <= $4), 0)::bigint as v_cut, coalesce(sum(remaining) filter (where direction = 'in' and bucket <> 'earning' and bucket <> 'none'), 0)::bigint as back
        from v where month between $2 and $3 group by 1, 2`, [from, month, cut]),
     q(`select coalesce(category_id, '') as id, bucket, sum(value) filter (where month = $2)::bigint as now, sum(value) filter (where month = $3)::bigint as before, sum(value) filter (where month = $3 and day <= $4)::bigint as before_cut,
@@ -57,7 +57,6 @@ export async function summary(db, { month, off = [] }) {
          coalesce(sum(value) filter (where bucket = 'none' and direction = 'out'), 0)::bigint as moved from v where month = $2 group by 1`, [month]),
     q(`select id, label, date, value as v, category_id from v where month = $2 and direction = 'out' and bucket in ${SPEND} and value > 0 order by value desc limit 5`, [month]),
     q(`select count(*)::int as n, coalesce(sum(value), 0)::bigint as v from v where month = $2 and direction = 'out' and bucket in ${SPEND} and value > 0 and value <= 10000`, [month]),
-    toDoCounts(db),
   ]);
 
   const pick = (m, bs, k = 'v') => byMonth.filter((r) => r.month === m && bs.includes(r.bucket)).reduce((s, r) => s + Number(r[k]), 0);
@@ -78,7 +77,7 @@ export async function summary(db, { month, off = [] }) {
     days: Array.from({ length: daysInMonth(month) }, (_, i) => ({ flat: 0, normal: 0, extra: 0, unsorted: 0, ...Object.fromEntries(byDay.filter((r) => r.month === month && r.day === i + 1).map((r) => [r.bucket, Number(r.v)])) })),
     running: { now: run(month, current ? cut : daysInMonth(month)), before: run(prev, daysInMonth(prev)) },
     accounts: byAccount.map((a) => ({ id: a.id, spent: Number(a.spent), earned: Number(a.earned), invested: Number(a.invested), moved: Number(a.moved) })),
-    biggest: biggest.map((b) => ({ ...b, v: Number(b.v) })), small: { n: small[0].n, v: Number(small[0].v) }, todo,
+    biggest: biggest.map((b) => ({ ...b, v: Number(b.v) })), small: { n: small[0].n, v: Number(small[0].v) },
   };
   const names = new Map((await db.query('select id, name from categories')).map((c) => [c.id, c.name]));
   out.findings = findings(out, names);
@@ -102,13 +101,13 @@ export async function stats(db, { from, to, off = [] }) {
   return { months, first: old.month || now };
 }
 
-export async function toDoCounts(db) {
-  const [r] = await db.query(`select
-    (select count(*) from asks)::int as asks, (select count(*) from unread)::int as unread,
-    (select count(*) from accounts where owner is null)::int as accounts,
-    (select count(*) from entries where status = 'ok' and (label is null or (category_id is null and pair_id is null and not (is_refund and direction = 'in'))) and not exists (select 1 from offsets o where o.in_id = entries.id or o.out_id = entries.id)
-      and not exists (select 1 from dues d where d.entry_id = entries.id and d.status <> 'dropped') and not exists (select 1 from due_payments p where p.entry_id = entries.id))::int as unlabelled`);
-  return r;
+/** What waits for the person. Payments to label are counted for each month, by the same rule as the list on the To label page. */
+export async function toDoCounts(db, off = []) {
+  const [[r], months] = await Promise.all([
+    db.query('select (select count(*) from asks)::int as asks, (select count(*) from unread)::int as unread, (select count(*) from accounts where owner is null)::int as accounts'),
+    db.query(withCounted("select month, count(*)::int as n from v where bucket <> 'none' and remaining > 0 and (coalesce(label, '') = '' or (category_id is null and not is_refund)) group by 1"), [off]),
+  ]);
+  return { ...r, months: Object.fromEntries(months.map((m) => [m.month, m.n])) };
 }
 
 /** Plain-language findings. Each one is arithmetic on the numbers shown above it, nothing is guessed. */

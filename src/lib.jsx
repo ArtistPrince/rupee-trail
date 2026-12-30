@@ -51,8 +51,10 @@ export function useAction() {
 }
 
 export const accountName = (a) => (a ? a.name || `${a.bank === 'PNB' || a.bank === 'SBI' ? a.bank : bankName(a.bank).replace(/ Bank$/, '')}${a.kind === 'card' ? ' card' : ''} ··${a.last4 || '?'}` : 'No account');
-/** How many things wait for the person. */
-export const waitingFor = ({ todo, accounts }) => todo.asks + todo.unlabelled + todo.unread + (accounts.length > 1 ? todo.accounts : 0);
+/** How many payments of one month still need a label. */
+export const toLabel = ({ todo }, month) => todo.months[month] || 0;
+/** Those, and the things that belong to no month. */
+export const waitingFor = (base, month) => toLabel(base, month) + base.todo.asks + base.todo.unread + (base.accounts.length > 1 ? base.todo.accounts : 0);
 export const OWNERS = { me: 'Mine', father: "Father's", other: 'Someone else' };
 
 // ---- Movement ----

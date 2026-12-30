@@ -92,7 +92,7 @@ export function createApp(getDb, { send } = {}) {
     const [look, accounts, categories, todo, closed, bal] = await Promise.all([
       db.query("select value from settings where key = 'theme'"),
       db.query('select a.*, (select count(*) from entries e where e.account_id = a.id)::int as payments from accounts a order by created_at'),
-      db.query('select * from categories order by sort, name'), toDoCounts(db), db.query('select month from closed_months'),
+      db.query('select * from categories order by sort, name'), toDoCounts(db, hidden(req)), db.query('select month from closed_months'),
       balances(db),
     ]);
     return { email: req.email, accounts: accounts.map((a) => ({ ...a, balance: bal.find((b) => b.id === a.id) || null })), categories, groups: GROUPS, todo, closed: closed.map((c) => c.month), theme: isTheme(look[0]?.value) ? look[0].value : 'classic', today: indiaNow().date };
@@ -215,7 +215,7 @@ export function createApp(getDb, { send } = {}) {
     const ids = [...new Set(asks.flatMap((a) => [a.entry_id, ...a.other_ids]))];
     const es = ids.length ? await db.query("select e.id, e.date, e.time, e.amount, e.direction, e.label, e.payee, e.vpa, e.ref, e.account_id, (select string_agg(distinct f.source, ',') from facts f where f.entry_id = e.id) as sources from entries e where id = any($1::uuid[])", [ids]) : [];
     const by = new Map(es.map((e) => [e.id, { ...e, amount: Number(e.amount) }]));
-    return { asks: asks.map((a) => ({ id: a.id, why: a.why, entry: by.get(a.entry_id), others: a.other_ids.map((o) => by.get(o)).filter(Boolean) })), unread: await db.query('select id, text, created_at from unread order by created_at desc limit 100'), counts: await toDoCounts(db) };
+    return { asks: asks.map((a) => ({ id: a.id, why: a.why, entry: by.get(a.entry_id), others: a.other_ids.map((o) => by.get(o)).filter(Boolean) })), unread: await db.query('select id, text, created_at from unread order by created_at desc limit 100') };
   });
   post('/asks/:id', (db, req) => answerAsk(db, id(req.params.id), req.body?.same_as ? id(req.body.same_as) : null));
   del('/unread/:id', async (db, req) => { await db.query('delete from unread where id = $1', [id(req.params.id)]); return { ok: true }; });
