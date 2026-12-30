@@ -96,7 +96,7 @@ export function Sheet({ title, onClose, children }) {
   // Kept on the page itself: inside a card or a moving part, it would be placed and cut off by that part instead of the screen.
   return createPortal(<><div className="veil" onClick={onClose} /><div className="sheet" role="dialog" aria-modal="true" aria-label={title} tabIndex={-1} ref={box} style={{ outline: 0 }}><div className="sheethead"><div className="top"><h2>{title}</h2><button className="icon plain" onClick={onClose} aria-label="Close"><Icon name="close" /></button></div></div>{children}</div></>, document.body);
 }
-export const Switch = ({ on, set, children }) => <button type="button" className="switch" role="switch" aria-checked={on} onClick={() => set(!on)}><span>{children}</span><i /></button>;
+export const Switch = ({ on, set, fixed, children }) => <button type="button" className="switch" role="switch" aria-checked={on} disabled={fixed} onClick={() => set(!on)}><span>{children}</span><i /></button>;
 export const Seg = ({ value, set, options, label }) => <div className="seg" role="group" aria-label={label}>{options.map(([v, t]) => <button type="button" key={v} aria-pressed={v === value} onClick={() => set(v)}>{t}</button>)}</div>;
 export const Loading = ({ error }) => <div className="loading">{error ? <div className="empty"><b>This could not be loaded</b><span>{error}</span></div> : <div className="spin" role="status" aria-label="Loading" />}</div>;
 export function Amount({ value, set, ...p }) { return <input className="input num" inputMode="decimal" placeholder="0" value={value} onChange={(e) => set(e.target.value.replace(/[^\d.,]/g, ''))} {...p} />; }

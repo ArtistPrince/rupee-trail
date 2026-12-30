@@ -7,6 +7,7 @@ import { rupees } from '../shared/money.js';
  *  bucket = flat | normal | extra | invest | unsorted (spending with no category) | earning | none
  * Money coming in under a spending category (a refund, or a friend paying back their share) lowers that category.
  * Money lent to a friend is held under Dues: it leaves spending, and the money that comes back leaves earnings.
+ * A friend's share of a shared bill is never earning: whatever category it was given, it lowers the bill's own category.
  * A move between two accounts that are both switched on is not spending or earning.
  */
 const COUNTED = `
@@ -15,15 +16,17 @@ const COUNTED = `
     union all select entry_id, amount from dues where entry_id is not null and status <> 'dropped'
     union all select entry_id, amount from due_payments where entry_id is not null) x group by id),
   counted as (
-    select e.id, e.date, substr(e.date, 1, 7) as month, substr(e.date, 9, 2)::int as day, e.direction, e.amount, e.label, e.category_id, e.is_refund, e.account_id, e.payee,
+    select e.id, e.date, substr(e.date, 1, 7) as month, substr(e.date, 9, 2)::int as day, e.direction, e.amount, e.label, case when sp.id is not null and coalesce(c.grp, 'earning') = 'earning' then sp.category_id else e.category_id end as category_id, e.is_refund or sp.id is not null as is_refund, e.account_id, e.payee,
       greatest(e.amount - coalesce(u.used, 0), 0) as remaining,
       case
         when p.id is not null and (coalesce(p.account_id::text, 'none') <> all($1::text[]) or (a.owner is not null and a.owner = pa.owner)) then 'none'
+        when sp.id is not null and coalesce(c.grp, 'earning') = 'earning' then coalesce(sp.grp, 'unsorted')
         when c.grp is not null then c.grp
         when e.direction = 'out' or e.is_refund then 'unsorted'
         else 'earning' end as bucket
     from entries e
     left join categories c on c.id = e.category_id
+    left join (select distinct on (q.entry_id) q.entry_id as id, b.category_id, bc.grp from split_payments q join split_members m on m.id = q.member_id join splits b on b.id = m.split_id left join categories bc on bc.id = b.category_id where q.entry_id is not null order by q.entry_id) sp on sp.id = e.id
     left join used u on u.id = e.id
     left join accounts a on a.id = e.account_id
     left join entries p on p.id = e.pair_id and p.status = 'ok'

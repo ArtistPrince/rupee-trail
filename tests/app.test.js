@@ -438,3 +438,17 @@ test('periods cover every day once, over short months and new years', () => {
   assert.equal(periodName('2027-02', 31), '28 Feb to 30 Mar 2027'); assert.equal(periodName('2027-01', 31), '31 Jan to 27 Feb 2027');
   for (const day of [1, 14, 28, 29, 30, 31]) for (let d = '2027-01-01'; d < '2028-04-01'; d = addDays(d, 1)) { const p = periodOf(d, day); assert.ok(periodStart(p, day) <= d && d <= periodEnd(p, day), `${d} ${day}`); }
 });
+
+test('a share of a shared bill is always a refund, never earning, whatever category it was given', async () => {
+  const [earn] = await s.db.query("select id from categories where grp = 'earning' limit 1");
+  await s.ok('POST', '/api/entries', { direction: 'out', amount: 18000, label: 'Spotify', date: D(2), category_id: 'subscriptions' });
+  const e = (await s.ok('POST', '/api/entries', { direction: 'in', amount: 3000, label: 'Arjun', date: D(4), category_id: earn.id })).id, before = await sum();
+  await s.ok('POST', '/api/splits', { name: 'Spotify', start_month: M, category_id: 'subscriptions', members: [{ name: 'Arjun', share: 3000 }] });
+  const check = async () => { const now = await sum(), row = (await list('&direction=in')).find((x) => x.id === e); assert.deepEqual([now.now.earned - before.now.earned, now.now.spent - before.now.spent, row.is_refund, row.category_id], [-3000, -3000, true, 'subscriptions']); assert.ok(!['earning', 'unsorted', 'none'].includes(row.bucket)); };
+  await check();
+  assert.deepEqual((await s.ok('GET', `/api/entries/${e}`)).bill, { name: 'Spotify', person: 'Arjun' });
+  await s.ok('PATCH', `/api/entries/${e}`, { is_refund: false, category_id: earn.id }); await check();
+  // Unticked, it is ordinary money in again.
+  const m = (await listSplits(s.db))[0].members[0]; await s.ok('DELETE', `/api/members/${m.id}/paid/${M}`);
+  assert.equal((await sum()).now.earned, before.now.earned); assert.equal((await s.ok('GET', `/api/entries/${e}`)).bill, null);
+});

@@ -133,14 +133,15 @@ export function createApp(getDb, { send } = {}) {
   get('/entries/:id', async (db, req) => {
     const [e] = await db.query('select * from entries where id = $1', [id(req.params.id)]);
     if (!e) throw bad('That payment was not found.', 404);
-    const [facts, offsets, dues, pair] = await Promise.all([
+    const [facts, offsets, dues, pair, bill] = await Promise.all([
       db.query('select f.id, f.source, f.date, f.time, f.time_approx, f.payee, f.ref, f.narration, i.name as file from facts f left join imports i on i.id = f.import_id where entry_id = $1 order by f.created_at', [e.id]),
       db.query("select o.id, o.amount, o.made_by, x.id as other_id, x.label, x.payee, x.date, x.amount as other_amount, x.direction from offsets o join entries x on x.id = case when o.in_id = $1 then o.out_id else o.in_id end where o.in_id = $1 or o.out_id = $1", [e.id]),
       db.query("select id, person, amount, due_on, status from dues where entry_id = $1 and status <> 'dropped'", [e.id]),
       e.pair_id ? db.query('select e.id, a.bank, a.last4, a.name from entries e left join accounts a on a.id = e.account_id where e.id = $1', [e.pair_id]) : [],
+      db.query('select s.name, m.name as person from split_payments p join split_members m on m.id = p.member_id join splits s on s.id = m.split_id where p.entry_id = $1 limit 1', [e.id]),
     ]);
     const used = offsets.reduce((s, o) => s + Number(o.amount), 0) + dues.reduce((s, d) => s + Number(d.amount), 0);
-    return { ...e, amount: Number(e.amount), remaining: Math.max(0, Number(e.amount) - used), facts, offsets: offsets.map((o) => ({ ...o, amount: Number(o.amount), other_amount: Number(o.other_amount) })), dues: dues.map((d) => ({ ...d, amount: Number(d.amount) })), pair: pair[0] || null };
+    return { ...e, amount: Number(e.amount), remaining: Math.max(0, Number(e.amount) - used), facts, offsets: offsets.map((o) => ({ ...o, amount: Number(o.amount), other_amount: Number(o.other_amount) })), dues: dues.map((d) => ({ ...d, amount: Number(d.amount) })), pair: pair[0] || null, bill: bill[0] || null };
   });
   post('/entries', async (db, req) => {
     const b = req.body || {};
@@ -328,7 +329,7 @@ export function createApp(getDb, { send } = {}) {
 
   // ---- Your data is yours ----
   get('/export.csv', async (db, req, res) => {
-    const rows = await db.query("select e.date, e.time, e.direction, e.amount, e.label, c.name as category, c.grp, a.bank, a.last4, e.payee, e.vpa, e.ref, e.is_refund, e.note from entries e left join categories c on c.id = e.category_id left join accounts a on a.id = e.account_id where e.status = 'ok' order by e.date, e.time");
+    const rows = await db.query("select e.date, e.time, e.direction, e.amount, e.label, c.name as category, c.grp, a.bank, a.last4, e.payee, e.vpa, e.ref, e.is_refund or exists (select 1 from split_payments p where p.entry_id = e.id) as is_refund, e.note from entries e left join categories c on c.id = e.category_id left join accounts a on a.id = e.account_id where e.status = 'ok' order by e.date, e.time");
     // A leading = + - @ would make a spreadsheet run the text as a formula.
     const cell = (v) => { let s = v == null ? '' : String(v); if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`; return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
     const head = ['Date', 'Time', 'Money', 'Amount', 'Label', 'Category', 'Group', 'Bank', 'Account ending', 'Name', 'UPI ID', 'Reference', 'Refund', 'Note'];
