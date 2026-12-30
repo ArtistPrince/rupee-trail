@@ -1,3 +1,4 @@
+import { periodOf, periodName, periodStart, periodEnd } from '../shared/periods.js';
 import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { start } from './helpers.js';
@@ -404,4 +405,36 @@ test('a due shows what has come back for it, and how', async () => {
   const got = (await s.ok('GET', `/api/dues/${a}/payments`)).map((p) => [p.amount, p.label, p.settled]).sort((x, y) => x[0] - y[0]);
   assert.deepEqual(got, [[10000, null, false], [30000, null, true], [50000, 'Karan UPI', false]]);
   const e = await s.ok('GET', `/api/entries/${pay}`); assert.deepEqual([e.remaining, e.dues.length], [200000, 2]);
+});
+
+test('a shared bill can start on any day, and its payments, dates and reminders follow it', async () => {
+  const P = addMonths(M, -1), first = { name: 'Spotify', start_month: P, start_day: 14, members: [{ name: 'Rahul', share: 3000 }] }, got = async () => (await listSplits(s.db))[0];
+  const { id } = await s.ok('POST', '/api/splits', first), come = (date, label = 'Rahul') => s.ok('POST', '/api/entries', { direction: 'in', amount: 3000, label, date });
+  await come(`${P}-20`); await matchSplits(s.db, null); assert.deepEqual(Object.keys((await got()).members[0].paid), [P]);
+  // The 5th belongs to the period that began the month before. That one is paid, so it goes to the next.
+  await come(D(5)); await matchSplits(s.db, null); assert.deepEqual(Object.keys((await got()).members[0].paid).sort(), [P, M]);
+  const now = await got(); assert.equal(now.months.at(-1), periodOf(indiaNow().date, 14)); assert.equal(now.start_day, 14);
+  // Saving without a day keeps it, and changing the day keeps who has paid.
+  const members = now.members.map((m) => ({ id: m.id, name: m.name, share: m.share }));
+  await s.ok('PATCH', `/api/splits/${id}`, { ...first, start_day: undefined, members }); assert.equal((await got()).start_day, 14);
+  await s.ok('PATCH', `/api/splits/${id}`, { ...first, start_day: 10, members }); assert.deepEqual(Object.keys((await got()).members[0].paid).sort(), [P, M]);
+  assert.equal((await s.call('PATCH', `/api/splits/${id}`, { ...first, start_day: 32, members })).status, 400);
+  await s.ok('DELETE', `/api/splits/${id}`);
+  await s.ok('POST', '/api/splits', { ...first, start_month: '2026-12', members: [{ name: 'Sneha', share: 3000 }] });
+  const says = async (d) => (await remindersFor(s.db, d)).map((r) => r.title);
+  assert.deepEqual(await says('2026-12-31'), []); assert.deepEqual(await says('2027-01-12'), []);
+  assert.deepEqual(await says('2027-01-13'), ['Spotify: 1 of 1 still to pay for 14 Dec to 13 Jan']);
+  for (const d of ['2027-01-14', '2027-01-20']) assert.deepEqual(await says(d), ['Spotify: 1 of 1 did not pay for 14 Dec to 13 Jan']);
+  // The last-day reminder and the summary are each sent once. When all have paid, only the summary comes.
+  await s.db.query('delete from push_devices'); await s.db.query("insert into push_devices (endpoint, keys) values ('https://web.push.apple.com/y', '{}'::jsonb)");
+  const sent = []; for (const d of ['2027-01-13', '2027-01-14', '2027-01-15']) await dailyReminders(s.db, d, async (x, body) => sent.push(JSON.parse(body).title));
+  assert.deepEqual(sent, ['Spotify: 1 of 1 still to pay for 14 Dec to 13 Jan', 'Spotify: 1 of 1 did not pay for 14 Dec to 13 Jan']);
+  await s.ok('POST', `/api/members/${(await got()).members[0].id}/paid`, { month: '2026-12' });
+  assert.deepEqual(await says('2027-01-13'), []); assert.deepEqual(await says('2027-01-14'), ['Spotify: all paid for 14 Dec to 13 Jan']);
+  assert.deepEqual(await says('2027-01-21'), []);
+});
+test('periods cover every day once, over short months and new years', () => {
+  assert.equal(periodName('2026-12', 14), '14 Dec 2026 to 13 Jan 2027'); assert.equal(periodName('2027-01', 14), '14 Jan to 13 Feb 2027'); assert.equal(periodName('2026-12', 1), '1 to 31 Dec 2026');
+  assert.equal(periodName('2027-02', 31), '28 Feb to 30 Mar 2027'); assert.equal(periodName('2027-01', 31), '31 Jan to 27 Feb 2027');
+  for (const day of [1, 14, 28, 29, 30, 31]) for (let d = '2027-01-01'; d < '2028-04-01'; d = addDays(d, 1)) { const p = periodOf(d, day); assert.ok(periodStart(p, day) <= d && d <= periodEnd(p, day), `${d} ${day}`); }
 });

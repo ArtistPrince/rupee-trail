@@ -290,9 +290,10 @@ export function createApp(getDb, { send } = {}) {
   // Giving up on a due makes it an ordinary expense again.
   del('/dues/:id', async (db, req) => { await db.query('delete from due_payments where due_id = $1', [id(req.params.id)]); await db.query("update dues set status = 'dropped' where id = $1", [req.params.id]); return { ok: true }; });
 
+  const dayOf = (n) => { if (!Number.isInteger(n) || n < 1 || n > 31) throw bad('Choose the day it starts on.'); return n; };
   const split = (b) => {
     if (!Array.isArray(b?.members) || !b.members.length || b.members.length > 30) throw bad('Add at least one person.');
-    return { name: need(b.name, 'a name', 40), icon: text(b.icon, 8), category_id: text(b.category_id), start_month: b.start_month ? month(b.start_month) : indiaNow().date.slice(0, 7), members: b.members.map((m) => ({ id: m.id ? id(m.id) : null, name: need(m.name, "each person's name", 60), share: paise(m.share) })) };
+    return { name: need(b.name, 'a name', 40), icon: text(b.icon, 8), category_id: text(b.category_id), start_month: b.start_month ? month(b.start_month) : indiaNow().date.slice(0, 7), start_day: b.start_day == null ? null : dayOf(b.start_day), members: b.members.map((m) => ({ id: m.id ? id(m.id) : null, name: need(m.name, "each person's name", 60), share: paise(m.share) })) };
   };
   post('/splits', (db, req) => saveSplit(db, null, split(req.body)));
   patch('/splits/:id', (db, req) => saveSplit(db, id(req.params.id), split(req.body)));

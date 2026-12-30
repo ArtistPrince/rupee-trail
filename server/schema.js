@@ -69,4 +69,6 @@ export const STEPS = [
   `,
   // Money in that is not for this person's dues, so it is never suggested for them again. `person` is the name as personKey writes it.
   `create table due_skips (person text not null, entry_id uuid not null references entries(id) on delete cascade, primary key (person, entry_id));`,
+  // The day of the month a shared bill starts on. Its months are periods from that day.
+  `alter table splits add column start_day int not null default 1 check (start_day between 1 and 31);`,
 ];

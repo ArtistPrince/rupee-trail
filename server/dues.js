@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto';
-import { addDays, addMonths, daysInMonth, indiaNow, dayName, monthName } from '../shared/dates.js';
+import { addDays, addMonths, indiaNow, dayName } from '../shared/dates.js';
 import { rupees } from '../shared/money.js';
 import { comparePayees, payeeKeys } from '../shared/labels.js';
 import { personKey } from '../shared/dues.js';
+import { periodOf, periodStart, periodEnd, periodShort } from '../shared/periods.js';
 import { listOwes } from './owes.js';
 
 const bad = (m, status = 400) => Object.assign(new Error(m), { status });
@@ -105,18 +106,18 @@ export async function listSplits(db) {
   const splits = await db.query('select * from splits where active order by created_at');
   const members = await db.query('select * from split_members where active order by sort, name');
   const pays = await db.query('select p.*, e.date, e.label from split_payments p left join entries e on e.id = p.entry_id');
-  const now = indiaNow().date.slice(0, 7);
+  const today = indiaNow().date;
   return splits.map((s) => {
-    const from = s.start_month > now ? now : s.start_month;
-    const months = []; for (let m = now; m >= from && months.length < 12; m = addMonths(m, -1)) months.unshift(m);
+    const now = periodOf(today, s.start_day), from = s.start_month > now ? now : s.start_month;
+    const months = []; for (let m = now; m >= from && months.length < 36; m = addMonths(m, -1)) months.unshift(m);
     return { ...s, months, members: members.filter((m) => m.split_id === s.id).map((m) => ({ ...m, share: Number(m.share), paid: Object.fromEntries(pays.filter((p) => p.member_id === m.id).map((p) => [p.month, { id: p.id, entry_id: p.entry_id, date: p.date, amount: Number(p.amount), by: p.made_by, label: p.label }])) })) };
   });
 }
 
 export async function saveSplit(db, id, b) {
   return db.tx(async (t) => {
-    if (id) await t.query('update splits set name=$2, icon=$3, category_id=$4, start_month=$5 where id=$1', [id, b.name, b.icon || '🔁', b.category_id || 'subscriptions', b.start_month]);
-    else { id = randomUUID(); await t.query('insert into splits (id, name, icon, category_id, start_month) values ($1,$2,$3,$4,$5)', [id, b.name, b.icon || '🔁', b.category_id || 'subscriptions', b.start_month || indiaNow().date.slice(0, 7)]); }
+    if (id) await t.query('update splits set name=$2, icon=$3, category_id=$4, start_month=$5, start_day=coalesce($6, start_day) where id=$1', [id, b.name, b.icon || '🔁', b.category_id || 'subscriptions', b.start_month, b.start_day ?? null]);
+    else { id = randomUUID(); await t.query('insert into splits (id, name, icon, category_id, start_month, start_day) values ($1,$2,$3,$4,$5,$6)', [id, b.name, b.icon || '🔁', b.category_id || 'subscriptions', b.start_month || indiaNow().date.slice(0, 7), b.start_day || 1]); }
     const keep = [];
     for (const [i, m] of b.members.entries()) {
       if (m.id) { await t.query('update split_members set name=$2, share=$3, sort=$4 where id=$1 and split_id=$5', [m.id, m.name, m.share, i, id]); keep.push(m.id); }
@@ -130,7 +131,7 @@ export async function saveSplit(db, id, b) {
 
 /** Ticks off shares: money in, from that person, for exactly their share (or whole months of it). */
 export async function matchSplits(t, sinceDate) {
-  const members = await t.query("select m.*, s.start_month, s.category_id from split_members m join splits s on s.id = m.split_id where m.active and s.active");
+  const members = await t.query("select m.*, s.start_month, s.start_day, s.category_id from split_members m join splits s on s.id = m.split_id where m.active and s.active");
   if (!members.length) return;
   const start = members.map((m) => m.start_month).sort()[0];
   const from = sinceDate && sinceDate > `${start}-01` ? sinceDate : `${start}-01`;
@@ -150,7 +151,8 @@ export async function matchSplits(t, sinceDate) {
   }
 }
 async function tick(t, m, e, count, paid, by) {
-  const month = e.date.slice(0, 7);
+  // Money that comes a little before the first period starts is for that first period.
+  const at = periodOf(e.date, m.start_day), month = at < m.start_month ? m.start_month : at;
   // This month first, then the oldest unpaid month, then months ahead.
   const order = [month]; for (let x = m.start_month; x < month; x = addMonths(x, 1)) order.push(x); for (let i = 1; i <= 12; i++) order.push(addMonths(month, i));
   for (const x of order) {
@@ -213,11 +215,13 @@ export async function remindersFor(db, today = indiaNow().date) {
     const total = dues.reduce((s, d) => s + d.left, 0), people = new Set(dues.map((d) => personKey(d.person))).size;
     out.push({ key: `dues-month:${month}`, title: `${rupees(total)} is still to come back`, body: `From ${people} ${people === 1 ? 'person' : 'people'}. Open Dues to see who.`, url: '/dues' });
   }
-  const ending = Number(today.slice(8)) === daysInMonth(month) ? month : Number(today.slice(8)) <= 7 ? addMonths(month, -1) : null;
-  if (ending) for (const s of await listSplits(db)) {
-    if (s.start_month > ending) continue;
-    const late = s.members.filter((m) => !m.paid[ending]);
-    if (late.length) out.push({ key: `split:${s.id}:${ending}`, title: `${s.name}: ${late.length} of ${s.members.length} still to pay for ${monthName(ending).split(' ')[0]}`, body: `${late.map((m) => m.name).join(', ')}. That's ${rupees(late.reduce((a, m) => a + m.share, 0))}.`, url: `/dues/${s.id}` });
+  // A shared bill: on its last day, who still has to pay. Once the next period has started, a short summary of the one that ended.
+  for (const s of await listSplits(db)) {
+    const p = periodOf(today, s.start_day), last = today === periodEnd(p, s.start_day), over = !last && today < addDays(periodStart(p, s.start_day), 7), ended = last ? p : addMonths(p, -1);
+    if ((!last && !over) || s.start_month > ended || !s.members.length) continue;
+    const late = s.members.filter((m) => !m.paid[ended]), when = periodShort(ended, s.start_day), url = `/dues/${s.id}`;
+    if (late.length) out.push({ key: `split:${s.id}:${ended}${over ? ':over' : ''}`, title: `${s.name}: ${late.length} of ${s.members.length} ${over ? 'did not pay' : 'still to pay'} for ${when}`, body: `${late.map((m) => m.name).join(', ')}. That's ${rupees(late.reduce((a, m) => a + m.share, 0))}.`, url });
+    else if (over) out.push({ key: `split:${s.id}:${ended}:over`, title: `${s.name}: all paid for ${when}`, body: 'The next month has started.', url });
   }
   return out;
 }

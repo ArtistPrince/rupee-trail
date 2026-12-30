@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { rupees, toPaise } from '../shared/money.js';
-import { dayName, dayNumber, monthName } from '../shared/dates.js';
+import { addMonths, dayName, dayNumber } from '../shared/dates.js';
 import { byPerson } from '../shared/dues.js';
+import { periodName, periodShort, periodStart } from '../shared/periods.js';
 import { useApp, useLoad, useAction, api, go, Icon, Tick, Waves, Count, Sheet, Loading, Amount, Top } from './lib.jsx';
 import { DueForm } from './Payments.jsx';
 import { DueSheet } from './DueSheet.jsx';
@@ -91,19 +92,29 @@ function EditDue({ d, onClose }) {
 
 // ---- A bill shared every month ----
 function Split({ s }) {
-  const { base } = useApp(), [month, setMonth] = useState(s.months.at(-1)), [who, setWho] = useState(null);
-  const paid = s.members.filter((m) => m.paid[month]), total = s.members.reduce((n, m) => n + m.share, 0), got = paid.reduce((n, m) => n + m.share, 0);
-  const name = monthName(month).split(' ')[0];
+  const { base } = useApp(), month = s.months.at(-1), before = s.months.slice(0, -1).reverse(), [who, setWho] = useState(null), [open, setOpen] = useState(null), [all, setAll] = useState(false);
+  const total = s.members.reduce((n, m) => n + m.share, 0), late = (k) => s.members.filter((m) => !m.paid[k]), got = (k) => s.members.reduce((n, m) => n + (m.paid[k] ? m.share : 0), 0);
+  const left = late(month).length, done = left === 0, name = periodShort(month, s.start_day);
   return <div className="main rise" style={{ padding: 0, margin: 0, maxWidth: 'none' }}>
-    <section className="duehero" style={paid.length === s.members.length ? { background: 'var(--in)', color: 'var(--card)' } : undefined}><Waves ink={paid.length === s.members.length ? 'var(--card)' : '#241500'} /><div style={{ fontWeight: 600 }}>{s.name}, {monthName(month)}</div><div className="big num"><Count value={got} /></div><div>{paid.length === s.members.length ? `Everyone has paid for ${name}.` : `of ${rupees(total)} is in. ${s.members.length - paid.length} of ${s.members.length} still to pay.`}</div></section>
-    {s.months.length > 1 && <div className="chips">{[...s.months].reverse().map((m) => <button key={m} className="chip" aria-pressed={m === month} onClick={() => setMonth(m)}>{monthName(m, true)}{s.members.every((x) => x.paid[m]) ? ' ✓' : ''}</button>)}</div>}
-    <section className="rows">{s.members.map((m) => { const p = m.paid[month]; return <button key={m.id} className="member" style={{ width: '100%' }} onClick={() => setWho(m)}><div className={`tick ${p ? 'paid' : ''}`}>{p ? <Tick /> : initials(m.name)}</div><div style={{ minWidth: 0 }}><b>{m.name}</b><div className="soft small">{p ? (p.entry_id ? `Paid on ${dayName(p.date)}${p.by === 'auto' ? ', found by itself' : ''}` : 'Marked as paid') : `Not paid for ${name} yet`}</div></div><span className={`num ${p ? 'in' : 'due'}`} style={{ fontWeight: 680, fontSize: 18 }}>{rupees(m.share)}</span></button>; })}</section>
-    <p className="soft small">When money arrives from someone here for exactly their share, they are ticked by themselves. It then lowers {s.name} in your spending, so only your own part counts. At month end, you get one reminder naming anyone who hasn't paid.</p>
-    {who && <MemberSheet m={who} s={s} month={month} today={base.today} onClose={() => setWho(null)} />}
+    <section className="duehero" style={done ? { background: 'var(--in)', color: 'var(--card)' } : undefined}><Waves ink={done ? 'var(--card)' : '#241500'} /><div style={{ fontWeight: 600 }}>{s.name}, {periodName(month, s.start_day)}</div><div className="big num"><Count value={got(month)} /></div><div>{done ? `Everyone has paid for ${name}.` : `of ${rupees(total)} is in. ${left} of ${s.members.length} still to pay.`}</div></section>
+    <Members s={s} month={month} pick={(m) => setWho([m, month])} />
+    {before.length > 0 && <><h2 style={{ marginTop: 6 }}>Earlier months</h2>
+      {(all ? before : before.slice(0, 6)).map((k) => { const no = late(k), on = open === k; return <article key={k} className={`duecard ${no.length ? '' : 'cleared'}`}>
+        <div className="tap" style={{ display: 'grid', gap: 6 }}><div className="line"><b>{periodName(k, s.start_day)}</b><span className={`num ${no.length ? 'due' : 'in'}`}>{no.length ? `${rupees(got(k))} of ${rupees(total)}` : `✓ ${rupees(total)}`}</span></div>
+          <p className={`small ${no.length ? 'due' : 'in'}`} style={{ fontWeight: 650, overflowWrap: 'anywhere' }}>{no.length ? `Not paid: ${no.map((m) => m.name).join(', ')}` : 'All paid'}</p>
+          <button className="textbtn see" aria-expanded={on} onClick={() => setOpen(on ? null : k)}>{on ? 'Hide everyone' : 'See everyone'}</button></div>
+        {on && <Members s={s} month={k} pick={(m) => setWho([m, k])} />}</article>; })}
+      {!all && before.length > 6 && <button className="btn wide" onClick={() => setAll(true)}>Show older months</button>}</>}
+    <p className="soft small">When money arrives from someone here for exactly their share, they are ticked by themselves. It then lowers {s.name} in your spending, so only your own part counts. You get a reminder on the last day if anyone hasn't paid, and a short summary once the next month starts.</p>
+    {who && <MemberSheet m={who[0]} s={s} month={who[1]} today={base.today} onClose={() => setWho(null)} />}
   </div>;
 }
+function Members({ s, month, pick }) {
+  const name = periodShort(month, s.start_day);
+  return <section className="rows">{s.members.map((m) => { const p = m.paid[month]; return <button key={m.id} className="member" style={{ width: '100%' }} onClick={() => pick(m)}><div className={`tick ${p ? 'paid' : ''}`}>{p ? <Tick /> : initials(m.name)}</div><div style={{ minWidth: 0 }}><b>{m.name}</b><div className="soft small">{p ? (p.entry_id ? `Paid on ${dayName(p.date)}${p.by === 'auto' ? ', found by itself' : ''}` : 'Marked as paid') : `Not paid for ${name} yet`}</div></div><span className={`num ${p ? 'in' : 'due'}`} style={{ fontWeight: 680, fontSize: 18 }}>{rupees(m.share)}</span></button>; })}</section>;
+}
 function MemberSheet({ m, s, month, today, onClose }) {
-  const [run, busy] = useAction(), p = m.paid[month], name = monthName(month);
+  const [run, busy] = useAction(), p = m.paid[month], name = periodShort(month, s.start_day);
   const act = (f, msg) => run(f, msg).then((r) => r && onClose());
   return <Sheet title={`${m.name}, ${name}`} onClose={onClose}>{p ? <><p>{p.entry_id ? `${rupees(p.amount)} came from ${p.label || 'this person'} on ${dayName(p.date)}.` : 'You marked this as paid.'}</p><button className="btn wide" disabled={busy} onClick={() => act(() => api('DELETE', `/members/${m.id}/paid/${month}`), 'Unticked. That payment will not be matched to them again.')}>This is wrong, untick it</button></> : <>
     <div><h3 style={{ marginBottom: 4 }}>Did one of these come from {m.name}?</h3><p className="soft small" style={{ marginBottom: 12 }}>Your choice is remembered, so the same name or UPI ID is matched by itself next month.</p><PickMoneyIn since={`${month}-01`} busy={busy} choose={(e) => act(() => api('POST', `/members/${m.id}/paid`, { month, entry_id: e.id }), `${m.name} is ticked for ${name}.`)} /></div>
@@ -112,13 +123,16 @@ function MemberSheet({ m, s, month, today, onClose }) {
 }
 function SplitSheet({ s, onClose }) {
   const { base, say } = useApp(), [run, busy] = useAction();
-  const [name, setName] = useState(s.name || ''), [cat, setCat] = useState(s.category_id || 'subscriptions'), [from, setFrom] = useState(s.start_month || base.today.slice(0, 7)), [share, setShare] = useState(s.members ? String(s.members[0].share / 100) : ''), [sure, setSure] = useState(false);
+  const [name, setName] = useState(s.name || ''), [cat, setCat] = useState(s.category_id || 'subscriptions'), [from, setFrom] = useState(s.start_month ? periodStart(s.start_month, s.start_day) : `${base.today.slice(0, 7)}-01`), [share, setShare] = useState(s.members ? String(s.members[0].share / 100) : ''), [sure, setSure] = useState(false);
   const [people, setPeople] = useState(s.members?.map((m) => ({ id: m.id, name: m.name, share: String(m.share / 100) })) || Array.from({ length: 5 }, () => ({ name: '', share: '' })));
+  // A bill that starts on the 31st shows the 30th in a shorter month, and keeps its own day unless the date is changed.
+  const startDay = s.start_month && from === periodStart(s.start_month, s.start_day) ? s.start_day : Number(from.slice(8));
   const put = (i, v) => setPeople(people.map((p, k) => (k === i ? { ...p, ...v } : p)));
-  const save = async (e) => { e.preventDefault(); const members = people.filter((p) => p.name.trim()).map((p) => ({ id: p.id, name: p.name, share: toPaise(p.share || share) })); const r = await run(() => api(s.id ? 'PATCH' : 'POST', s.id ? `/splits/${s.id}` : '/splits', { name, category_id: cat, start_month: from, icon: base.categories.find((c) => c.id === cat)?.icon, members })); if (r) { say('Saved.'); onClose(); go(`/dues/${r.id}`); } };
+  const save = async (e) => { e.preventDefault(); const members = people.filter((p) => p.name.trim()).map((p) => ({ id: p.id, name: p.name, share: toPaise(p.share || share) })); const r = await run(() => api(s.id ? 'PATCH' : 'POST', s.id ? `/splits/${s.id}` : '/splits', { name, category_id: cat, start_month: from.slice(0, 7), start_day: startDay, icon: s.icon && cat === s.category_id ? s.icon : base.categories.find((c) => c.id === cat)?.icon, members })); if (r) { say('Saved.'); onClose(); go(`/dues/${r.id}`); } };
   return <Sheet title={s.id ? `Change ${s.name}` : 'New shared bill'} onClose={onClose}><form className="form" onSubmit={save}>
     <label className="field"><span>What is it?</span><input className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder="Spotify" required maxLength={40} /></label>
-    <div className="pair"><label className="field"><span>Each person's share</span><Amount value={share} set={(v) => { setShare(v); setPeople(people.map((p) => ({ ...p, share: '' }))); }} required /></label><label className="field"><span>First month</span><input className="input" type="month" value={from} max={base.today.slice(0, 7)} onChange={(e) => setFrom(e.target.value)} required /></label></div>
+    <div className="pair"><label className="field"><span>Each person's share</span><Amount value={share} set={(v) => { setShare(v); setPeople(people.map((p) => ({ ...p, share: '' }))); }} required /></label><label className="field"><span>First day</span><input className="input" type="date" value={from} max={base.today} onChange={(e) => setFrom(e.target.value)} required /></label></div>
+    {from && <p className="note">Each month runs from this day. The first is <b>{periodName(from.slice(0, 7), startDay)}</b>, then <b>{periodName(addMonths(from.slice(0, 7), 1), startDay)}</b>, and so on.</p>}
     <label className="field"><span>Counts under</span><select className="input" value={cat} onChange={(e) => setCat(e.target.value)}>{base.categories.filter((c) => ['flat', 'normal', 'extra'].includes(c.grp)).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
     <div className="field"><span>People who pay you (leave yourself out)</span>{people.map((p, i) => <div key={i} style={{ display: 'grid', gridTemplateColumns: '1fr 92px 44px', gap: 8 }}><input className="input" aria-label={`Person ${i + 1}`} placeholder={`Person ${i + 1}`} value={p.name} onChange={(e) => put(i, { name: e.target.value })} maxLength={60} /><Amount aria-label={`Share of person ${i + 1}`} value={p.share} placeholder={share || '0'} set={(v) => put(i, { share: v })} /><button type="button" className="icon plain" aria-label={`Remove person ${i + 1}`} onClick={() => setPeople(people.filter((_, k) => k !== i))}><Icon name="close" /></button></div>)}<button type="button" className="textbtn" onClick={() => setPeople([...people, { name: '', share: '' }])}>Add a person</button></div>
     <p className="soft small">Use the name their bank or UPI app shows. If it differs, tap them after their first payment and choose it once.</p>
