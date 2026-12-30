@@ -394,3 +394,14 @@ test('a suggested payment can be turned down for one person, and the next one is
   assert.equal((await s.ok('POST', `/api/dues/${a}/clear`, { entry_id: two.id })).left, 60000);
   assert.equal((await s.call('POST', `/api/dues/${a}/skip`, { entry_id: a })).status, 400);
 });
+
+test('a due shows what has come back for it, and how', async () => {
+  const pay = (await s.ok('POST', '/api/entries', { direction: 'out', amount: 500000, label: 'Dinner', date: D(2), category_id: 'groceries' })).id;
+  const a = (await s.ok('POST', '/api/dues', { person: 'Karan', amount: 200000, entry_id: pay })).id, o = (await s.ok('POST', '/api/owes', { person: 'Karan', amount: 30000, given_on: D(3) })).id;
+  await s.ok('POST', '/api/dues', { person: 'Neha', amount: 100000, entry_id: pay });
+  const came = (await s.ok('POST', '/api/entries', { direction: 'in', amount: 50000, label: 'Karan UPI', date: D(4) })).id;
+  await s.ok('POST', '/api/owes/settle', { owes: [o], dues: [a] }); await s.ok('POST', `/api/dues/${a}/clear`, { entry_id: came }); await s.ok('POST', `/api/dues/${a}/clear`, { amount: 10000 });
+  const got = (await s.ok('GET', `/api/dues/${a}/payments`)).map((p) => [p.amount, p.label, p.settled]).sort((x, y) => x[0] - y[0]);
+  assert.deepEqual(got, [[10000, null, false], [30000, null, true], [50000, 'Karan UPI', false]]);
+  const e = await s.ok('GET', `/api/entries/${pay}`); assert.deepEqual([e.remaining, e.dues.length], [200000, 2]);
+});

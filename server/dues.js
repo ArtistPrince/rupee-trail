@@ -70,6 +70,12 @@ export async function payDue(db, ids, { entry_id, amount } = {}) {
     return { ok: true, left: left - take, payments };
   });
 }
+/** What has come back for one due, newest first. */
+export async function duePayments(db, id) {
+  const rows = await db.query(`select p.id, p.amount, p.paid_on, p.entry_id, coalesce(e.label, e.payee) as label, exists (select 1 from owe_payments o where o.due_payment_id = p.id) as settled
+    from due_payments p left join entries e on e.id = p.entry_id where p.due_id = $1 order by p.paid_on desc, p.id`, [id]);
+  return rows.map((p) => ({ ...p, amount: Number(p.amount) }));
+}
 /** Stops suggesting this money for this person's dues, or allows it again. */
 export async function skipMatch(db, dueId, entryId, skip) {
   const [d] = await db.query('select person from dues where id = $1', [dueId]), [e] = await db.query("select id from entries where id = $1 and direction = 'in'", [entryId]);

@@ -4,6 +4,7 @@ import { dayName, dayNumber, monthName } from '../shared/dates.js';
 import { byPerson } from '../shared/dues.js';
 import { useApp, useLoad, useAction, api, go, Icon, Tick, Waves, Count, Sheet, Loading, Amount, Top } from './lib.jsx';
 import { DueForm } from './Payments.jsx';
+import { DueSheet } from './DueSheet.jsx';
 import { ToFriends, OweForm, Settle } from './Owes.jsx';
 
 const initials = (n) => n.split(/\s+/).map((w) => w[0]).join('').slice(0, 2).toUpperCase();
@@ -35,23 +36,28 @@ function Friends({ dues, owes, add }) {
 export function when(d, today) { const n = dayNumber(d) - dayNumber(today); return n < 0 ? `was due ${dayName(d)}` : n === 0 ? 'due today' : n === 1 ? 'due tomorrow' : `due ${dayName(d)}`; }
 
 const given = (d) => `${dayName(d.given_on)}${d.entry_label && d.entry_label !== d.person ? ` for ${d.entry_label}` : ''}`;
+/** Only for a due marked on a payment. The whole box around it can be tapped, not only these words. */
+const See = ({ d, view }) => d.entry_id && <button className="textbtn see" onClick={view}>See the payment</button>;
 function Cleared({ d }) {
-  const [run, busy] = useAction();
+  const [run, busy] = useAction(), [view, setView] = useState(false);
   return <article className="duecard cleared">
-    <div className="line"><h2>{d.person}</h2><span className="num in">✓ {rupees(d.amount)}</span></div>
-    <p className="soft small">Given on {given(d)}, {d.settled === d.amount ? 'settled with what you owed' : 'back'} on {dayName(d.cleared_on)}.{d.note ? ` ${d.note}` : ''}</p>
+    <div className="tap" style={{ display: 'grid', gap: 10 }}><div className="line"><h2>{d.person}</h2><span className="num in">✓ {rupees(d.amount)}</span></div>
+    <p className="soft small">Given on {given(d)}, {d.settled === d.amount ? 'settled with what you owed' : 'back'} on {dayName(d.cleared_on)}.{d.note ? ` ${d.note}` : ''}</p><See d={d} view={() => setView(true)} /></div>
+    {view && <DueSheet d={d} onClose={() => setView(false)} />}
     <button className="textbtn" disabled={busy} onClick={() => run(() => api('POST', `/dues/${d.id}/reopen`), 'Open again.')}>Reopen this due</button>
   </article>;
 }
 /** Everything one person owes, on one card. */
 function Owes({ p, mine }) {
-  const { base, say } = useApp(), [run, busy] = useAction(), [clear, setClear] = useState(false), [edit, setEdit] = useState(null), many = p.list.length > 1;
+  const { base, say } = useApp(), [run, busy] = useAction(), [clear, setClear] = useState(false), [edit, setEdit] = useState(null), [view, setView] = useState(null), many = p.list.length > 1;
   const about = (d) => `${d.due_on ? `, ${when(d.due_on, base.today)}` : ''}.${d.paid > d.settled ? ` ${rupees(d.paid - d.settled)} of ${rupees(d.amount)} is already back.` : ''}${d.note ? ` ${d.note}` : ''}`;
   const reject = async () => { const skip = (on) => api('POST', `/dues/${p.ids[0]}/skip`, { entry_id: p.match.id, skip: on }); if (await run(() => skip(true))) say(`This payment won't be suggested for ${p.person} again.`, { text: 'Undo', run: () => run(() => skip(false)) }); };
+  const head = <div className="line"><h2>{p.person}</h2><span className="num due">{rupees(p.left)}</span></div>;
   return <article className="duecard">
-    <div className="line"><h2>{p.person}</h2><span className="num due">{rupees(p.left)}</span></div>
-    {many ? p.list.map((d) => <div key={d.id} className="note" style={{ display: 'flex', justifyContent: 'space-between', gap: 12, alignItems: 'center' }}><span style={{ minWidth: 0, overflowWrap: 'anywhere' }}><b className="num">{rupees(d.left)}</b><br /><span className="soft small">Given on {given(d)}{about(d)}</span></span><button className="textbtn" onClick={() => setEdit(d)}>Change</button></div>)
-      : <p className="soft small">Given on {given(p.list[0])}{about(p.list[0])}</p>}
+    {many && head}
+    {many ? p.list.map((d) => <div key={d.id} className="note tap" style={{ display: 'flex', justifyContent: 'space-between', gap: 12, alignItems: 'center' }}><span style={{ minWidth: 0, overflowWrap: 'anywhere' }}><b className="num">{rupees(d.left)}</b><br /><span className="soft small">Given on {given(d)}{about(d)}</span>{d.entry_id && <br />}<See d={d} view={() => setView(d)} /></span><button className="textbtn" onClick={() => setEdit(d)}>Change</button></div>)
+      : <div className="tap" style={{ display: 'grid', gap: 10 }}>{head}<p className="soft small">Given on {given(p.list[0])}{about(p.list[0])}</p><See d={p.list[0]} view={() => setView(p.list[0])} /></div>}
+    {view && <DueSheet d={view} onClose={() => setView(null)} />}
     {p.match && <div className="note in">{rupees(p.match.amount)} came from {p.match.label} on {dayName(p.match.date)}.<div className="btnrow" style={{ marginTop: 10 }}><button className="btn in" style={{ background: 'var(--in)', color: 'var(--card)' }} disabled={busy} onClick={async () => { const r = await run(() => api('POST', '/dues/clear', { ids: p.ids, entry_id: p.match.id })); if (r) said(say, run, p, r); }}>{p.match.amount < p.left ? 'Yes, take it off this due' : 'Yes, clear this due'}</button><button className="btn" disabled={busy} onClick={reject}>No, not for this</button></div></div>}
     {p.settled > 0 && <p className="small in" style={{ fontWeight: 650 }}>✓ {rupees(p.settled)} taken off, because you owed it to {p.person}.</p>}
     {mine && <Settle person={p.person} owes={mine} dues={p} />}

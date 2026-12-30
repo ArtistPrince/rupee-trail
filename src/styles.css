@@ -172,3 +172,5 @@ table.plain { width: 100%; border-collapse: collapse; font-size: 14.5px; } table
 .pull[data-on='1'] { opacity: 1; } .pull:not([data-on='1']) { transition: opacity 0.2s, transform 0.2s; } .pull[data-ready='1'] { color: var(--ink); }
 .pull svg { width: 22px; height: 22px; transform: rotate(var(--turn, 0deg)); } .pull.busy svg { animation: pullturn 0.8s linear infinite; }
 @keyframes pullturn { to { transform: rotate(616deg); } }
+/* A box that opens something wherever it is tapped. Other buttons inside it stay on top. */
+.tap { position: relative; } .tap .see { justify-self: start; text-align: left; } .tap .see::after { content: ''; position: absolute; inset: 0; border-radius: inherit; cursor: pointer; } .tap .textbtn:not(.see) { position: relative; z-index: 1; }
