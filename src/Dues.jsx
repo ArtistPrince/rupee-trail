@@ -73,7 +73,7 @@ const said = (say, run, p, r) => say(r.left ? `${rupees(r.left)} is still due.` 
 export function PickMoneyIn({ since, choose, busy }) {
   const { data, error } = useLoad('/entries?direction=in');
   if (!data) return <Loading error={error} />;
-  const list = data.filter((e) => e.date >= since && e.remaining > 0 && !e.due_from && !e.split_of);
+  const list = data.filter((e) => e.date >= since && e.remaining > 0 && !e.due_from && (!e.split_of || e.remaining < e.amount));
   return list.length ? <div className="rows">{list.map((e) => <button key={e.id} className="row" disabled={busy} style={{ '--c': 'var(--in-fill)' }} onClick={() => choose(e)}><div className="badge">💰</div><div><b>{e.label || e.vpa || 'No name'}</b><small>{dayName(e.date)}</small></div><div className="amt num in">+{rupees(e.remaining)}</div></button>)}</div> : <p className="soft small">No money has come in since then. It may arrive with your next message or statement.</p>;
 }
 function ClearSheet({ p, onClose }) {
@@ -111,7 +111,7 @@ function Split({ s }) {
         {on && <Members s={s} month={k} pick={(m) => setWho([m, k])} />}
         {on && <div className="btnrow">{s.bills[k] && <button className="btn" onClick={() => setPaying(s.bills[k].id)}>See your {rupees(s.bills[k].amount)} payment</button>}<button className="btn" onClick={() => setPick(k)}>{s.bills[k] ? 'Not this one?' : 'Choose your payment'}</button></div>}</article>; })}
       {!all && before.length > 6 && <button className="btn wide" onClick={() => setAll(true)}>Show older months</button>}</>}
-    <p className="soft small">When money arrives from someone here for exactly their share, they are ticked by themselves. It then lowers {s.name} in your spending, so only your own part counts. You get a reminder on the last day if anyone hasn't paid, and a short summary once the next month starts.</p>
+    <p className="soft small">When money arrives from someone here for exactly their share, they are ticked by themselves, for one month only. It then lowers {s.name} in your spending, so only your own part counts. You get a reminder on the last day if anyone hasn't paid, and a short summary once the next month starts.</p>
     {paying && <EntrySheet id={paying} onClose={() => setPaying(null)} />}
     {pick && <BillSheet s={s} month={pick} onClose={() => setPick(null)} />}
     {who && <MemberSheet m={who[0]} s={s} month={who[1]} today={base.today} onClose={() => setWho(null)} />}

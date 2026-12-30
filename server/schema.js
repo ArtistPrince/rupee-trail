@@ -76,4 +76,6 @@ export const STEPS = [
   alter table splits add column keys text[] not null default '{}';`,
   // Whether a bank message was pasted in by the person, or came from the phone by itself.
   `alter table facts add column pasted boolean not null default false;`,
+  // One payment used to tick the months ahead too. Extra money is usually for what was owed before, so those ticks go.
+  `delete from split_payments where entry_id is not null and month > to_char(now() at time zone 'Asia/Kolkata', 'YYYY-MM');`,
 ];

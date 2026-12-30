@@ -143,7 +143,7 @@ export async function saveSplit(db, id, b) {
   });
 }
 
-/** Ticks off shares: money in, from that person, for exactly their share (or whole months of it). */
+/** Ticks off shares: money in, from that person, for exactly their share or a multiple of it. */
 export async function matchSplits(t, sinceDate) {
   await syncBills(t); await tickCancelled(t); await tickShares(t, sinceDate); await syncBills(t);
 }
@@ -157,7 +157,7 @@ const looseMoney = (t, now) => t.query(`select i.*, b.split_id, b.month as bill_
     i.amount - (select sum(amount) from offsets x where x.in_id = i.id) as spare, (select amount from entries where id = o.out_id) - (select sum(amount) from offsets x where x.out_id = o.out_id) as room from offsets o join split_bills b on b.entry_id = o.out_id join entries i on i.id = o.in_id and i.status = 'ok'
   where (${LOOSE}) ${now ? 'or (o.in_id = $1 and o.out_id = $2)' : ''} order by i.date, o.created_at`, now ? [now.in, now.out] : []);
 /** Cancelling by hand is the person's own word, so it ticks the friend it came from, even if that match was turned down before.
- * The bill it was cancelled against is the first month it pays for. Money for several months goes on from there. */
+ * Only the month of that bill is ticked, however much was cancelled. */
 async function tickCancelled(t, now) {
   for (const e of await looseMoney(t, now)) {
     const chosen = now && e.id === now.in && e.out_id === now.out;
@@ -168,7 +168,7 @@ async function tickCancelled(t, now) {
     if (!m) continue;
     const had = await t.query('select month, entry_id from split_payments where member_id = $1', [m.id]), at = had.find((p) => p.month === e.bill_month);
     if (at?.entry_id && at.entry_id !== e.id) continue;
-    // Months whose own bill this money was cancelled against stay as they are. The rest is given out again from this bill on.
+    // Months whose own bill this money was cancelled against stay as they are. Any other month it was counted for is given up for this one.
     const own = await t.query('select b.month, o.amount from offsets o join split_bills b on b.entry_id = o.out_id where o.in_id = $1 and b.split_id = $2 and b.month <> $3', [e.id, e.split_id, e.bill_month]);
     const kept = own.map((x) => x.month), part = Number(e.spare) > 0 && Number(e.room) > 0;
     // Money left over on both sides means that only a part was meant.
@@ -180,8 +180,7 @@ async function tickCancelled(t, now) {
     // Marked as paid without a payment before: this is the payment.
     if (at) await t.query('delete from split_payments where member_id = $1 and month = $2', [m.id, e.bill_month]);
     await t.query('delete from split_skips where member_id = $1 and entry_id = $2', [m.id, e.id]);
-    const n = basis / Number(m.share);
-    await tick(t, m, e, Number.isInteger(n) && n <= 12 ? n : 1, new Set(had.filter((p) => p !== at && (p.entry_id !== e.id || kept.includes(p.month))).map((p) => `${m.id}|${p.month}`)), 'you', e.bill_month);
+    await tick(t, m, e, new Set(had.filter((p) => p !== at && (p.entry_id !== e.id || kept.includes(p.month))).map((p) => `${m.id}|${p.month}`)), 'you', e.bill_month);
   }
 }
 async function tickShares(t, sinceDate) {
@@ -203,19 +202,19 @@ async function tickShares(t, sinceDate) {
     // Two people who fit equally well are left for the person to settle.
     const exact = fits.filter((m) => m.keys.some((k) => keys.includes(k)));
     const m = exact.length === 1 ? exact[0] : fits.length === 1 ? fits[0] : null;
-    if (m) await tick(t, m, e, Number(e.amount) / Number(m.share), paid, 'auto');
+    if (m) await tick(t, m, e, paid, 'auto');
   }
 }
-async function tick(t, m, e, count, paid, by, first = null) {
+/** Ticks one month for one payment, and never a month that hasn't come. What any extra money was for is the person's to say. */
+async function tick(t, m, e, paid, by, first = null) {
   // Money that comes a little before the first period starts is for that first period.
   const at = billPeriod(m, e.date), month = first || (at < m.start_month ? m.start_month : at);
-  // This month first, then the oldest unpaid month, then months ahead.
-  const order = [month]; for (let x = m.start_month; x < month; x = addMonths(x, 1)) order.push(x); for (let i = 1; i <= 12; i++) order.push(addMonths(month, i));
+  // This month first, then the oldest unpaid month before it.
+  const order = [month]; for (let x = m.start_month; x < month; x = addMonths(x, 1)) order.push(x);
   for (const x of order) {
-    if (!count) break;
     if (paid.has(`${m.id}|${x}`)) continue;
     await t.query('insert into split_payments (id, member_id, month, entry_id, amount, made_by) values ($1,$2,$3,$4,$5,$6) on conflict do nothing', [randomUUID(), m.id, x, e.id, m.share, by]);
-    paid.add(`${m.id}|${x}`); count--;
+    paid.add(`${m.id}|${x}`); break;
   }
   // Counting it under the bill's own category leaves only the person's own share as spending.
   if (e.category_by !== 'you' && m.category_id) await t.query("update entries set category_id = $2, category_by = 'split' where id = $1", [e.id, m.category_id]);

@@ -45,13 +45,13 @@ const Nothing = ({ find, children }) => <div className="card empty">{find ? <><b
 function HowMuch({ inn, out, due, max, start = max, busy, done, back }) {
   const { data: owed } = useLoad('/dues'), [text, setText] = useState(String(start / 100)), v = toPaise(text), ok = v > 0 && v <= max;
   const bill = !due && owed?.splits.find((s) => Object.values(s.bills).some((b) => b.id === out.id)), share = bill?.members[0]?.share;
-  const parts = share ? [1, 2, 3, 4, 5].map((n) => n * share).filter((n) => n < max) : [], full = v === max ? inn.free : v, n = share && full >= share ? (full % share ? 1 : full / share) : 0;
+  const parts = share ? [1, 2, 3, 4, 5].map((n) => n * share).filter((n) => n < max) : [], full = v === max ? inn.free : v, enough = share && full >= share;
   return <form className="form" onSubmit={(e) => { e.preventDefault(); if (ok) done(v); }}>
     <div className="chosen in"><div style={{ minWidth: 0 }}><small>Money in</small><b>{inn.name}</b></div><div className="num">+{rupees(inn.free)}</div></div>
     <div className={`chosen ${due ? 'due' : 'out'}`}><div style={{ minWidth: 0 }}><small>{due ? 'Owes you' : 'Expense'}</small><b>{out.name}</b></div><div className="num">{due ? '' : '−'}{rupees(out.free)}</div></div>
     <label className="field"><span>How much to cancel</span><Amount value={text} set={setText} /></label>
     <div className="chips" style={{ flexWrap: 'wrap', margin: 0, padding: 0 }}><button type="button" className="chip" aria-pressed={v === max} onClick={() => setText(String(max / 100))}>All {rupees(max)}</button>{parts.map((p) => <button type="button" key={p} className="chip" aria-pressed={v === p} onClick={() => setText(String(p / 100))}>{rupees(p)}</button>)}</div>
-    {ok ? <p className="note">{rupees(inn.free - v)} of the money and {rupees(out.free - v)} of the {due ? 'due' : 'expense'} will be left.{share && (n ? ` This pays for ${n === 1 ? 'one month' : `${n} months`} of ${bill.name}.` : ` This is less than a ${rupees(share)} share, so nobody is ticked in ${bill.name}.`)}</p> : <p className="note due">Enter an amount up to {rupees(max)}.</p>}
+    {ok ? <p className="note">{rupees(inn.free - v)} of the money and {rupees(out.free - v)} of the {due ? 'due' : 'expense'} will be left.{share && (enough ? ` In ${bill.name}, only this bill’s month is ticked.` : ` This is less than a ${rupees(share)} share, so nobody is ticked in ${bill.name}.`)}</p> : <p className="note due">Enter an amount up to {rupees(max)}.</p>}
     <button className="btn go wide" disabled={busy || !ok}>Cancel {ok ? rupees(v) : ''} out</button>
     <button type="button" className="textbtn" onClick={back}>Go back</button></form>;
 }
