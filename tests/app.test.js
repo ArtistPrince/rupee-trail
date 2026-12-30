@@ -573,8 +573,8 @@ test('one payment ticks one month, never a month ahead, however much it was', as
   // The extra was for the month before: cancelling part of it against that bill ticks that month.
   const old = await s.ok('POST', '/api/entries', { direction: 'out', label: 'Spotify', amount: 17900, date: `${P}-02` }).then((r) => r.id); await s.ok('GET', '/api/dues');
   const [line] = (await entry(t)).offsets; await s.ok('PATCH', `/api/offsets/${line.id}`, { amount: 3000 }); await join(t, old, 3000); assert.deepEqual(await months('Ishita'), [P, M]); assert.equal((await entry(t)).remaining, 3000);
-  // Paying again in a month that is paid settles the one before, and after that nothing.
-  for (const d of [6, 7, 8]) { await pay('in', 'Tanvi', 3000, d); await matchSplits(s.db, null); } assert.deepEqual(await months('Tanvi'), [P, M]);
+  // Paying again in a month that is paid ticks nothing else, not even an unpaid month before it.
+  for (const d of [6, 7, 8]) { await pay('in', 'Tanvi', 3000, d); await matchSplits(s.db, null); } assert.deepEqual(await months('Tanvi'), [M]);
   // As it was left before: next month ticked by a payment that was turned down for this one. The new version drops the tick and puts it right.
   const m = (await who('Kavya')).id, N = addMonths(M, 1); await s.db.query('update split_payments set month = $2 where member_id = $1', [m, N]); await s.db.query('insert into split_skips (member_id, entry_id) values ($1,$2)', [m, p]); await s.db.query("update offsets set made_by = 'you' where in_id = $1", [p]);
   assert.deepEqual(await months('Kavya'), [M]);

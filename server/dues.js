@@ -205,17 +205,13 @@ async function tickShares(t, sinceDate) {
     if (m) await tick(t, m, e, paid, 'auto');
   }
 }
-/** Ticks one month for one payment, and never a month that hasn't come. What any extra money was for is the person's to say. */
+/** Ticks the month a payment came in, or the month of the bill it was cancelled against, and no other. What extra money was for is the person's to say. */
 async function tick(t, m, e, paid, by, first = null) {
   // Money that comes a little before the first period starts is for that first period.
   const at = billPeriod(m, e.date), month = first || (at < m.start_month ? m.start_month : at);
-  // This month first, then the oldest unpaid month before it.
-  const order = [month]; for (let x = m.start_month; x < month; x = addMonths(x, 1)) order.push(x);
-  for (const x of order) {
-    if (paid.has(`${m.id}|${x}`)) continue;
-    await t.query('insert into split_payments (id, member_id, month, entry_id, amount, made_by) values ($1,$2,$3,$4,$5,$6) on conflict do nothing', [randomUUID(), m.id, x, e.id, m.share, by]);
-    paid.add(`${m.id}|${x}`); break;
-  }
+  if (paid.has(`${m.id}|${month}`)) return;
+  await t.query('insert into split_payments (id, member_id, month, entry_id, amount, made_by) values ($1,$2,$3,$4,$5,$6) on conflict do nothing', [randomUUID(), m.id, month, e.id, m.share, by]);
+  paid.add(`${m.id}|${month}`);
   // Counting it under the bill's own category leaves only the person's own share as spending.
   if (e.category_by !== 'you' && m.category_id) await t.query("update entries set category_id = $2, category_by = 'split' where id = $1", [e.id, m.category_id]);
 }
