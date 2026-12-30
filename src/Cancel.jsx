@@ -3,7 +3,7 @@ import { rupees } from '../shared/money.js';
 import { dayName } from '../shared/dates.js';
 import { findPayments } from '../shared/find.js';
 import { byPerson } from '../shared/dues.js';
-import { useApp, useLoad, useAction, api, Seg, Loading, Sheet, offQuery } from './lib.jsx';
+import { useApp, useLoad, useAction, api, go, Seg, Loading, Sheet, offQuery } from './lib.jsx';
 
 const year = String(new Date().getFullYear());
 export const dayYear = (d) => `${dayName(d)}${d.slice(0, 4) === year ? '' : ` ${d.slice(0, 4)}`}`;
@@ -30,7 +30,9 @@ export function useCancel() {
     }
     const o = to.entry, r = await run(() => api('POST', '/offsets', { in_id: inn.id, out_id: o.id })); if (!r) return undefined;
     const left = o.remaining - inn.remaining;
-    say(left === 0 ? 'They cancel out.' : left > 0 ? `${rupees(left)} of the expense still counts.` : `${rupees(-left)} still counts as earning.`, { text: 'Undo', run: () => run(() => api('DELETE', `/offsets/${r.id}`), 'They count separately again.') });
+    const bill = r.bill, what = left === 0 ? 'They cancel out.' : left > 0 ? `${rupees(left)} of the expense still counts.` : `${rupees(-left)} still counts as earning.`;
+    if (bill && !bill.person && bill.unpaid) say(`Cancelled. Whose ${bill.name} share is it?`, { text: 'Choose', run: () => go(`/dues/${bill.id}`) });
+    else say(bill?.person ? `${bill.person} is ticked in ${bill.name}. ${what}` : what, { text: 'Undo', run: () => run(() => api('DELETE', `/offsets/${r.id}`), 'They count separately again.') });
     return { a: inn.remaining, b: o.remaining, left };
   };
   return [join, busy];

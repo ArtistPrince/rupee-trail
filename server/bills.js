@@ -36,6 +36,9 @@ export async function syncBills(t) {
   }
   const want = await t.query(`select p.entry_id as in_id, b.entry_id as out_id, sum(p.amount)::bigint as amount from split_payments p join split_members m on m.id = p.member_id
     join split_bills b on b.split_id = m.split_id and b.month = p.month join entries i on i.id = p.entry_id and i.status = 'ok' where b.entry_id is not null group by 1, 2 order by min(i.date), 1`);
+  // One the person cancelled by hand, for someone who is ticked, belongs to the tick from then on: undoing either undoes both.
+  await t.query(`update offsets o set made_by = 'split' from split_payments p join split_members m on m.id = p.member_id join split_bills b on b.split_id = m.split_id and b.month = p.month
+    where o.made_by = 'you' and o.in_id = p.entry_id and o.out_id = b.entry_id`);
   const pair = (o) => `${o.in_id}|${o.out_id}`, wanted = new Set(want.map(pair)), now = await t.query('select id, in_id, out_id, made_by from offsets');
   const stale = now.filter((o) => o.made_by === 'split' && !wanted.has(pair(o))).map((o) => o.id);
   if (stale.length) await t.query('delete from offsets where id = any($1::uuid[])', [stale]);
@@ -48,9 +51,6 @@ export async function syncBills(t) {
     if (amount > 0) await t.query("insert into offsets (id, in_id, out_id, amount, made_by) values ($1,$2,$3,$4,'split') on conflict do nothing", [randomUUID(), w.in_id, w.out_id, amount]);
   }
 }
-/** The same, one at a time, for when a page asks. */
-export const freshBills = (db) => db.tx(async (t) => { await t.query('select id from splits order by id for update'); await syncBills(t); });
-
 /** The person's own choice of payment for a period, or none. It is never replaced by a guess. */
 export async function chooseBill(db, splitId, month, entryId) {
   return db.tx(async (t) => {

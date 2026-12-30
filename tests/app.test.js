@@ -535,3 +535,27 @@ test('the log says where each payment came from, once each', async () => {
   const part = await log('?limit=2'); assert.deepEqual([part.items.length, part.total], [2, 4]);
   await s.ok('DELETE', `/api/entries/${l.items[3].id}`); assert.equal((await log()).items[3].status, 'removed');
 });
+test("cancelling a friend's payment against a shared bill by hand ticks that friend", async () => {
+  const { id } = await s.ok('POST', '/api/splits', { name: 'Spotify', start_month: M, category_id: 'subscriptions', members: ['Kavya', 'Rahul', 'Sneha', 'Neha'].map((name) => ({ name, share: 3000 })) });
+  const pay = (direction, label, amount, d) => s.ok('POST', '/api/entries', { direction, label, amount, date: D(d) }).then((r) => r.id), see = async () => (await s.ok('GET', '/api/dues')).splits[0], who = async (n) => (await see()).members.find((m) => m.name === n);
+  const entry = (i) => s.ok('GET', `/api/entries/${i}`), join = (a, b) => s.ok('POST', '/api/offsets', { in_id: a, out_id: b });
+  const bill = await pay('out', 'Spotify', 17900, 2), before = await sum();
+  // Found by itself, turned down, then cancelled by hand: the last word counts.
+  await sms(pnbIn({ amt: '30.00', d: D(4), ref: '600000000901', from: 'KAVYA MENON' }), D(4)); await matchSplits(s.db, null); const p = (await who('Kavya')).paid[M].entry_id;
+  await s.ok('DELETE', `/api/offsets/${(await entry(p)).offsets[0].id}`); await matchSplits(s.db, null); assert.equal((await who('Kavya')).paid[M], undefined);
+  let r = await join(p, bill); assert.equal(r.bill.person, 'Kavya'); assert.equal((await who('Kavya')).paid[M].entry_id, p); assert.equal((await entry(bill)).remaining, 14900); assert.equal((await entry(p)).remaining, 0);
+  assert.equal((await sum()).now.spent - before.now.spent, -3000, 'taken off once');
+  // One undo takes back both, and it stays so.
+  await s.ok('DELETE', `/api/offsets/${r.id}`); await matchSplits(s.db, null); assert.equal((await who('Kavya')).paid[M], undefined); assert.equal((await entry(bill)).remaining, 17900);
+  await join(p, bill); await s.ok('DELETE', `/api/members/${(await who('Kavya')).id}/paid/${M}`); assert.equal((await entry(bill)).remaining, 17900); assert.equal((await who('Kavya')).paid[M], undefined);
+  // What was cancelled before this version, with the old refusal still kept, is put right when the page opens.
+  await s.db.query("insert into offsets (id, in_id, out_id, amount) values (gen_random_uuid(), $1, $2, 3000)", [p, bill]); assert.equal((await who('Kavya')).paid[M].entry_id, p);
+  // Marked as cash first: the payment takes its place. An amount that isn't exactly the share still counts, but less than the share doesn't.
+  await s.ok('POST', `/api/members/${(await who('Rahul')).id}/paid`, { month: M }); const h = await pay('in', 'Rahul', 3500, 5); await join(h, bill); assert.equal((await who('Rahul')).paid[M].entry_id, h);
+  const few = await pay('in', 'Neha', 1000, 5); await join(few, bill); assert.equal((await who('Neha')).paid[M], undefined);
+  // A name that fits nobody is asked about, and then remembered.
+  const x = await pay('in', 'Papa Traders', 3000, 6); r = await join(x, bill); assert.deepEqual([r.bill.person, r.bill.unpaid], [null, 2]); assert.deepEqual((await see()).loose.map((e) => e.id).sort(), [few, x].sort());
+  await s.ok('POST', `/api/members/${(await who('Sneha')).id}/paid`, { month: M, entry_id: x }); assert.deepEqual((await see()).loose.map((e) => e.id), [few]); assert.equal((await entry(bill)).remaining, 17900 - 3000 - 3500 - 1000 - 3000);
+  // Other expenses are left alone.
+  const o = await join(await pay('in', 'Sneha', 500, 7), await pay('out', 'Lunch', 900, 7)); assert.equal(o.bill, null); assert.equal((await see()).id, id);
+});

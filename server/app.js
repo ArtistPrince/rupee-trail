@@ -4,10 +4,10 @@ import { insertMany, spaceOf } from './db.js';
 import { login, logout, signUp, signedIn, forgot, reset, checkPassword, changePassword, newPhoneKey, phoneKey, sha } from './auth.js';
 import { takeMessage, takeStatement, answerAsk, splitFact, addByHand } from './ingest.js';
 import { summary, stats, toDoCounts, withCounted } from './summary.js';
-import { listDues, addDue, payDue, duePayments, skipMatch, undoPay, reopenDue, listSplits, saveSplit, matchSplits, markSplit, unmarkSplit, remindersFor } from './dues.js';
+import { listDues, addDue, payDue, duePayments, skipMatch, undoPay, reopenDue, listSplits, saveSplit, matchSplits, freshSplits, settleSplits, shareOf, markSplit, unmarkSplit, remindersFor } from './dues.js';
 import { balances } from './balance.js';
 import { listLogs, listFile } from './logs.js';
-import { syncBills, freshBills, chooseBill } from './bills.js';
+import { syncBills, chooseBill } from './bills.js';
 import { listOwes, addOwe, payOwe, settle, undoOwe, reopenOwe, dropOwe } from './owes.js';
 import { publicKey, push, dailyReminders, goodEndpoint } from './push.js';
 import { mailReady, sendMail } from './mail.js';
@@ -198,9 +198,9 @@ export function createApp(getDb, { send } = {}) {
     };
     const amount = Math.min(await left(a, 'in'), await left(b, 'out'));
     if (amount <= 0) throw bad('One of these is already fully used.');
-    const x = randomUUID();
-    await t.query('insert into offsets (id, in_id, out_id, amount) values ($1,$2,$3,$4) on conflict (in_id, out_id) do update set amount = offsets.amount + excluded.amount', [x, a, b, amount]);
-    return { id: x, amount };
+    const [x] = await t.query('insert into offsets (id, in_id, out_id, amount) values ($1,$2,$3,$4) on conflict (in_id, out_id) do update set amount = offsets.amount + excluded.amount returning id', [randomUUID(), a, b, amount]);
+    await settleSplits(t);
+    return { id: x.id, amount, bill: await shareOf(t, a, b) };
   }));
   del('/offsets/:id', async (db, req) => {
     // One made by a shared bill is there because that person is ticked, so they are unticked with it.
@@ -282,7 +282,7 @@ export function createApp(getDb, { send } = {}) {
   });
 
   // ---- Dues, splits, reminders ----
-  get('/dues', async (db) => { await freshBills(db); return { dues: await listDues(db), owes: await listOwes(db), splits: await listSplits(db), reminders: await remindersFor(db) }; });
+  get('/dues', async (db) => { await freshSplits(db); return { dues: await listDues(db), owes: await listOwes(db), splits: await listSplits(db), reminders: await remindersFor(db) }; });
   post('/dues', (db, req) => { const b = req.body || {}; return addDue(db, { person: need(b.person, "the person's name", 60), amount: b.amount ? paise(b.amount) : null, given_on: b.given_on ? date(b.given_on) : null, due_on: b.due_on ? date(b.due_on) : null, note: text(b.note, 200), entry_id: b.entry_id ? id(b.entry_id) : null }); });
   patch('/dues/:id', async (db, req) => { const b = req.body || {}; await db.query('update dues set person = coalesce($2, person), due_on = $3, note = $4 where id = $1', [id(req.params.id), text(b.person, 60), b.due_on ? date(b.due_on) : null, text(b.note, 200)]); return { ok: true }; });
   post('/dues/:id/clear', (db, req) => payDue(db, id(req.params.id), { entry_id: req.body?.entry_id ? id(req.body.entry_id) : null, amount: req.body?.amount ? paise(req.body.amount) : null }));

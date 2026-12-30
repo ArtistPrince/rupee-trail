@@ -108,12 +108,12 @@ export async function listSplits(db) {
   const members = await db.query('select * from split_members where active order by sort, name');
   const pays = await db.query('select p.*, e.date, e.label from split_payments p left join entries e on e.id = p.entry_id');
   const bills = await db.query('select b.split_id, b.month, e.id, e.date, e.amount, e.label from split_bills b join entries e on e.id = b.entry_id');
-  const today = indiaNow().date;
+  const loose = await db.query(LOOSE), today = indiaNow().date;
   return splits.map((s) => {
     s.bills = Object.fromEntries(bills.filter((b) => b.split_id === s.id).map((b) => [b.month, { id: b.id, date: b.date, amount: Number(b.amount), label: b.label }]));
     const now = billPeriod(s, today), from = s.start_month > now ? now : s.start_month;
     const months = []; for (let m = now; m >= from && months.length < 36; m = addMonths(m, -1)) months.unshift(m);
-    return { ...s, months, members: members.filter((m) => m.split_id === s.id).map((m) => ({ ...m, share: Number(m.share), paid: Object.fromEntries(pays.filter((p) => p.member_id === m.id).map((p) => [p.month, { id: p.id, entry_id: p.entry_id, date: p.date, amount: Number(p.amount), by: p.made_by, label: p.label }])) })) };
+    return { ...s, months, loose: loose.filter((e) => e.split_id === s.id).map((e) => ({ id: e.id, month: e.bill_month, label: e.label || e.payee || e.vpa, date: e.date, amount: Number(e.cancelled) })), members: members.filter((m) => m.split_id === s.id).map((m) => ({ ...m, share: Number(m.share), paid: Object.fromEntries(pays.filter((p) => p.member_id === m.id).map((p) => [p.month, { id: p.id, entry_id: p.entry_id, date: p.date, amount: Number(p.amount), by: p.made_by, label: p.label }])) })) };
   });
 }
 
@@ -145,7 +145,29 @@ export async function saveSplit(db, id, b) {
 
 /** Ticks off shares: money in, from that person, for exactly their share (or whole months of it). */
 export async function matchSplits(t, sinceDate) {
-  await syncBills(t); await tickShares(t, sinceDate); await syncBills(t);
+  await syncBills(t); await tickCancelled(t); await tickShares(t, sinceDate); await syncBills(t);
+}
+/** Brings the shared bills up to date with what was cancelled, one at a time. */
+export async function settleSplits(t) { await t.query('select id from splits order by id for update'); await syncBills(t); await tickCancelled(t); await syncBills(t); }
+export const freshSplits = (db) => db.tx(settleSplits);
+
+/** Money in that the person cancelled by hand against a shared bill's payment, and that nobody is ticked for yet. */
+const LOOSE = `select i.*, b.split_id, b.month as bill_month, o.amount as cancelled from offsets o join split_bills b on b.entry_id = o.out_id join entries i on i.id = o.in_id and i.status = 'ok'
+  where o.made_by = 'you' and not exists (select 1 from split_payments p join split_members m on m.id = p.member_id where p.entry_id = i.id and m.split_id = b.split_id) order by i.date, o.created_at`;
+/** Cancelling by hand is the person's own word, so it ticks the friend it came from, even if that match was turned down before. */
+async function tickCancelled(t) {
+  for (const e of await t.query(LOOSE)) {
+    const members = await t.query('select m.*, s.start_month, s.start_day, s.category_id from split_members m join splits s on s.id = m.split_id where m.split_id = $1 and m.active and s.active', [e.split_id]);
+    const keys = payeeKeys(e), known = members.filter((m) => m.keys.some((k) => keys.includes(k))), fits = known.length ? known : members.filter((m) => samePerson(m.name, e)), m = fits.length === 1 ? fits[0] : null;
+    if (!m || Number(e.amount) < Number(m.share)) continue;
+    const had = await t.query('select month, entry_id from split_payments where member_id = $1', [m.id]), at = had.find((p) => p.month === e.bill_month);
+    if (at?.entry_id) continue;
+    // Marked as paid without a payment before: this is the payment.
+    if (at) await t.query('delete from split_payments where member_id = $1 and month = $2', [m.id, e.bill_month]);
+    await t.query('delete from split_skips where member_id = $1 and entry_id = $2', [m.id, e.id]);
+    const n = Number(e.amount) / Number(m.share);
+    await tick(t, m, e, Number.isInteger(n) && n <= 12 ? n : 1, new Set(had.filter((p) => p !== at).map((p) => `${m.id}|${p.month}`)), 'you', e.bill_month);
+  }
 }
 async function tickShares(t, sinceDate) {
   const members = await t.query("select m.*, s.start_month, s.start_day, s.category_id from split_members m join splits s on s.id = m.split_id where m.active and s.active");
@@ -169,9 +191,9 @@ async function tickShares(t, sinceDate) {
     if (m) await tick(t, m, e, Number(e.amount) / Number(m.share), paid, 'auto');
   }
 }
-async function tick(t, m, e, count, paid, by) {
+async function tick(t, m, e, count, paid, by, first = null) {
   // Money that comes a little before the first period starts is for that first period.
-  const at = billPeriod(m, e.date), month = at < m.start_month ? m.start_month : at;
+  const at = billPeriod(m, e.date), month = first || (at < m.start_month ? m.start_month : at);
   // This month first, then the oldest unpaid month, then months ahead.
   const order = [month]; for (let x = m.start_month; x < month; x = addMonths(x, 1)) order.push(x); for (let i = 1; i <= 12; i++) order.push(addMonths(month, i));
   for (const x of order) {
@@ -202,6 +224,14 @@ export async function markSplit(db, memberId, { month, entry_id }) {
     await syncBills(t);
     return { ok: true };
   });
+}
+/** What cancelling `inId` against `outId` did for a shared bill: whose share it was, or null for nobody known. Nothing if it isn't a shared bill. */
+export async function shareOf(t, inId, outId) {
+  const [s] = await t.query('select s.id, s.name, b.month from split_bills b join splits s on s.id = b.split_id and s.active where b.entry_id = $1', [outId]);
+  if (!s) return null;
+  const [m] = await t.query('select m.name from split_payments p join split_members m on m.id = p.member_id where p.entry_id = $1 and m.split_id = $2 limit 1', [inId, s.id]);
+  const [{ n }] = await t.query('select count(*)::int as n from split_members m where m.split_id = $1 and m.active and not exists (select 1 from split_payments p where p.member_id = m.id and p.month = $2)', [s.id, s.month]);
+  return { id: s.id, name: s.name, person: m?.name || null, unpaid: n };
 }
 export async function unmarkSplit(db, memberId, month) {
   return db.tx(async (t) => {

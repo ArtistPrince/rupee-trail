@@ -100,12 +100,14 @@ function Split({ s }) {
     <section className="duehero tap" style={done ? { background: 'var(--in)', color: 'var(--card)' } : undefined}><Waves ink={done ? 'var(--card)' : '#241500'} /><div style={{ fontWeight: 600 }}>{s.name}, {billDates(s, month)}</div><div className="big num"><Count value={got(month)} /></div><div>{done ? `Everyone has paid for ${name}.` : `of ${rupees(total)} is in. ${left} of ${s.members.length} still to pay.`}</div>
       <button className="textbtn see" style={{ color: 'inherit', textAlign: 'left', marginTop: 6 }} onClick={() => (bill ? setPaying(bill.id) : setPick(month))}>{bill ? `You paid ${rupees(bill.amount)} on ${dayName(bill.date)}. See the payment` : `Your ${s.name} payment is not here yet. Choose it`}</button></section>
     {bill && <div className="note" style={{ display: 'flex', justifyContent: 'space-between', gap: 12, alignItems: 'center' }}><span>Your own part is <b className="num">{rupees(Math.max(0, bill.amount - total))}</b>. Each share that comes in is cancelled against your payment.</span><button className="textbtn" style={{ flex: 'none' }} onClick={() => setPick(month)}>Not this one?</button></div>}
+    <Whose s={s} month={month} />
     <Members s={s} month={month} pick={(m) => setWho([m, month])} />
     {before.length > 0 && <><h2 style={{ marginTop: 6 }}>Earlier months</h2>
       {(all ? before : before.slice(0, 6)).map((k) => { const no = late(k), on = open === k; return <article key={k} className={`duecard ${no.length ? '' : 'cleared'}`}>
         <div className="tap" style={{ display: 'grid', gap: 6 }}><div className="line"><b>{billDates(s, k)}</b><span className={`num ${no.length ? 'due' : 'in'}`}>{no.length ? `${rupees(got(k))} of ${rupees(total)}` : `✓ ${rupees(total)}`}</span></div>
           <p className={`small ${no.length ? 'due' : 'in'}`} style={{ fontWeight: 650, overflowWrap: 'anywhere' }}>{no.length ? `Not paid: ${no.map((m) => m.name).join(', ')}` : 'All paid'}</p>
           <button className="textbtn see" aria-expanded={on} onClick={() => setOpen(on ? null : k)}>{on ? 'Hide everyone' : 'See everyone'}</button></div>
+        <Whose s={s} month={k} />
         {on && <Members s={s} month={k} pick={(m) => setWho([m, k])} />}
         {on && <div className="btnrow">{s.bills[k] && <button className="btn" onClick={() => setPaying(s.bills[k].id)}>See your {rupees(s.bills[k].amount)} payment</button>}<button className="btn" onClick={() => setPick(k)}>{s.bills[k] ? 'Not this one?' : 'Choose your payment'}</button></div>}</article>; })}
       {!all && before.length > 6 && <button className="btn wide" onClick={() => setAll(true)}>Show older months</button>}</>}
@@ -123,6 +125,12 @@ function BillSheet({ s, month, onClose }) {
   return <Sheet title={`Your ${s.name} payment`} onClose={onClose}><p className="soft">Which payment was for {billDates(s, month)}?</p>
     {!data ? <Loading error={error} /> : list.length ? <div className="rows">{list.map((e) => <button key={e.id} className="row" disabled={busy} style={{ '--c': 'var(--out-fill)' }} onClick={() => set(e.id)}><div className="badge">💸</div><div style={{ minWidth: 0 }}><b>{e.label || e.payee || e.vpa || 'No name'}</b><small>{dayName(e.date)}</small></div><div className="amt num out">−{rupees(e.amount)}</div></button>)}</div> : <p className="soft small">No other money went out around these dates.</p>}
     {now && <button className="btn wide" disabled={busy} onClick={() => set(null)}>None of these, just remove it</button>}</Sheet>;
+}
+/** Money cancelled by hand against this bill, from a name that fits nobody here. One tap says whose it was. */
+function Whose({ s, month }) {
+  const [run, busy] = useAction(), left = s.members.filter((m) => !m.paid[month]);
+  if (!left.length) return null;
+  return s.loose.filter((e) => e.month === month).map((e) => <div key={e.id} className="note due" style={{ display: 'grid', gap: 10 }}><span><b>{rupees(e.amount)} from {e.label || 'no name'}</b> on {dayName(e.date)} is cancelled against this bill. Whose share is it?</span><div className="chips" style={{ flexWrap: 'wrap', margin: 0, padding: 0 }}>{left.map((m) => <button key={m.id} className="chip" disabled={busy} onClick={() => run(() => api('POST', `/members/${m.id}/paid`, { month, entry_id: e.id }), `${m.name} is ticked, and this name is remembered.`)}>{m.name}</button>)}</div></div>);
 }
 function Members({ s, month, pick }) {
   const name = billShort(s, month);
