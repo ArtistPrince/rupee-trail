@@ -13,10 +13,10 @@
   <a href="#contributing">Contribute</a>
 </p>
 
-## See it in 33 seconds
+## See it in 35 seconds
 
-<p align="center"><a href="docs/demo.mp4"><img src="docs/demo.webp" alt="Demo: a bank message becomes a payment, the month by category, the calendar, a shared bill, cancelling money that came back, and the themes" width="760"></a></p>
-<p align="center"><a href="docs/demo.mp4">Watch the full-quality video</a>. All names and amounts in it are made up.</p>
+<p align="center"><a href="docs/demo.mp4"><img src="docs/demo.webp" alt="Demo: a bank message becomes a payment, the month by category, a shared bill, cancelling money that came back, and the themes" width="760"></a></p>
+<p align="center"><a href="docs/demo.mp4"><b>▶ Watch it with sound</b></a><br>The preview above is silent. All names and amounts are made up.</p>
 
 ## What it does
 
